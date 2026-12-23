@@ -1,10 +1,9 @@
 name: Signer synthetic fixtures
 on:
   push:
-    paths:
-      - '**.mjs'
-      - 'templates/**'
-      - '.github/workflows/fixture.yml'
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
