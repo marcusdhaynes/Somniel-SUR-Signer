@@ -1,0 +1,22 @@
+name: Signer synthetic fixtures
+on:
+  push:
+    paths:
+      - '**.mjs'
+      - 'templates/**'
+      - '.github/workflows/fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-fixtures:
+    if: github.repository == 'marcusdhaynes/Somniel-SUR-Signer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - run: sha256sum -c CENTRAL-SHA256SUMS.txt
+      - run: node --test central.test.mjs
