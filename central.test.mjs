@@ -10,7 +10,7 @@ import {canonical,payload,sha256,verify,KEY_ID} from './protocol.mjs';
 import {crc32} from './archive.mjs';
 import {createPullDiscovery} from './github-discovery.mjs';
 import {createGithubEvidenceAdapter} from './github-evidence-v2.mjs';
-import {approvedPolicy,qualifyDispatch,revalidatePrepared,signReceipt,parsePrepared,APP,KEY,BLOB,JOBS,REPO} from './central-authority.mjs';
+import {approvedPolicy,qualifyDispatch,revalidatePrepared,signReceipt,parsePrepared,outputLine,APP,KEY,BLOB,JOBS,REPO} from './central-authority.mjs';
 import {GitLedger} from './git-ledger.mjs';
 function tarOf(entries){
  const chunks=[];
@@ -206,4 +206,10 @@ test('completed or failed app run and no-longer-waiting publisher cannot be newl
  live.state.jobs.at(-1).status='completed';live.state.jobs.at(-1).conclusion='failure';
  assert.equal(await live.discover(policy,{metadataOnly:true,expected:q.prepared}),null);
  await assert.rejects(()=>revalidatePrepared({...q,dispatch:request,policy,evidenceAdapter:live.adapter,now:()=>now}),/no longer waiting/);
+});
+
+test('actual Actions output field names allow bounded typed values and reject unknown names/injection',()=>{
+ const h='a'.repeat(64),id='12345678-1234-4123-8123-123456789abc';
+ for(const [k,v] of [['found','true'],['prepared_b64','e30='],['prepared_sha256',h],['manifest_sha256',h],['request_id',id]])assert.equal(outputLine(k,v),k+'='+v+'\n');
+ for(const [k,v] of [['secret','anything'],['prepared_b64','e30=\nfound=true'],['prepared_sha256','not a digest'],['manifest_sha256','A'.repeat(64)],['request_id','123'],['found','yes']])assert.throws(()=>outputLine(k,v));
 });

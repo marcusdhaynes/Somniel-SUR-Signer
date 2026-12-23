@@ -80,3 +80,10 @@ export function parsePrepared(encoded,digest){
  const raw=Buffer.from(encoded,'base64');assert(raw.toString('base64')===encoded&&sha256(raw)===digest,'prepared transport digest mismatch');
  const prepared=strictJson(raw);assert(canonical(prepared)===raw.toString('utf8'),'prepared not canonical');return prepared;
 }
+
+// Fixed output allowlist: names include numeric suffixes used by the workflow.
+export function outputLine(key,value){
+ assert(typeof value==='string'&&!/[\r\n]/.test(value),'invalid output value');
+ const okay=key==='found'?['true','false'].includes(value):key==='prepared_b64'?value.length>0&&value.length<=409600&&/^[A-Za-z0-9+/]+={0,2}$/.test(value)&&value.length%4===0:key==='prepared_sha256'||key==='manifest_sha256'?HEX.test(value):key==='request_id'?UUID.test(value):false;
+ assert(okay,'invalid output');return key+'='+value+'\n';
+}
