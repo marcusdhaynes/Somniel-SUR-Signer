@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import {canonical,sha256} from './protocol.mjs';
 import {assert} from './archive.mjs';
 import {strictJson} from './strict-json.mjs';
-import {approvedPolicy,qualifyDispatch,revalidatePrepared,signReceipt,parsePrepared} from './central-authority.mjs';
+import {approvedPolicy,qualifyDispatch,revalidatePrepared,signReceipt,parsePrepared,outputLine} from './central-authority.mjs';
 import {createGithubEvidenceAdapter} from './github-evidence-v2.mjs';
 import {createPullDiscovery} from './github-discovery.mjs';
 import {GitLedger} from './git-ledger.mjs';
@@ -22,7 +22,7 @@ const readToken=process.env.SUR_READ_TOKEN?async()=>process.env.SUR_READ_TOKEN:n
 const adapter=createGithubEvidenceAdapter({publicPin,readToken,genesisApproved:process.env.SUR_V2_GENESIS_APPROVED==='true'});
 const discover=createPullDiscovery({readToken});
 const ledger=()=>new GitLedger({directory:path.resolve(process.cwd()),fixtureOnly:false,productionEnabled:true,publicPin});
-function output(key,value){assert(/^[a-z_]+$/.test(key)&&typeof value==='string'&&!/[\r\n]/.test(value),'invalid output');fs.appendFileSync(process.env.GITHUB_OUTPUT,key+'='+value+'\n',{mode:0o600})}
+function output(key,value){fs.appendFileSync(process.env.GITHUB_OUTPUT,outputLine(key,value),{mode:0o600})}
 function receiptFile(){const temp=process.env.RUNNER_TEMP;assert(typeof temp==='string'&&path.isAbsolute(temp),'isolated runner temp required');return path.join(temp,'sur-revalidated.json')}
 if(mode==='qualify'){
  const discovered=await discover(policy);
