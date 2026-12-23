@@ -1,9 +1,7 @@
 name: Somniel isolated signer pull
-# Prototype. Never install until independently reviewed, state initialized,
-# public repo approved, exact app pins/provenance and credentials provisioned.
+# Reviewed activation candidate. Manual-only until a separate schedule approval.
+# Default inert: protected main AND explicit repository variable required.
 on:
-  schedule:
-    - cron: '2-57/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qualify:
-    if: github.repository == 'marcusdhaynes/Somniel-SUR-Signer' && github.ref == 'refs/heads/main' && github.ref_protected && vars.SUR_SIGNER_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'marcusdhaynes/Somniel-SUR-Signer' && github.ref == 'refs/heads/main' && github.ref_protected && vars.SUR_SIGNER_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: sur-read-metabolic
@@ -47,7 +45,7 @@ jobs:
           SUR_READ_TOKEN: ${{ steps.reader.outputs.token }}
         run: node central-cli.mjs qualify
   sign-metabolic:
-    if: needs.qualify.outputs.found == 'true' && github.repository == 'marcusdhaynes/Somniel-SUR-Signer' && github.ref == 'refs/heads/main' && github.ref_protected && vars.SUR_SIGNER_ENABLED == 'true'
+    if: needs.qualify.outputs.found == 'true' && github.event_name == 'workflow_dispatch' && github.repository == 'marcusdhaynes/Somniel-SUR-Signer' && github.ref == 'refs/heads/main' && github.ref_protected && vars.SUR_SIGNER_ENABLED == 'true'
     needs: qualify
     runs-on: ubuntu-24.04
     timeout-minutes: 8
