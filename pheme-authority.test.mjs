@@ -9,7 +9,8 @@ import {deflateRawSync} from 'node:zlib';
 import {canonical,payload,sha256,verify,PINNED_B64} from './protocol.mjs';
 import {crc32} from './archive.mjs';
 import {createPhemeEvidenceAdapter} from './github-pheme-evidence.mjs';
-import {APP,REPO,KEY,FILES,NORMAL,WEB,BLOB,reviewedPolicy,normalProjection,qualify,revalidateAndSign} from './pheme-authority.mjs';
+import {createPhemePullDiscovery} from './pheme-discovery.mjs';
+import {APP,REPO,KEY,FILES,NORMAL,WEB,BLOB,reviewedPolicy,normalProjection,qualify,revalidateAndSign,preparedDigest,revalidatePrepared,signPhemeReceipt} from './pheme-authority.mjs';
 import {PhemeGitLedger} from './pheme-git-ledger.mjs';
 import {knownRegisteredPins,registry,rejectOtherAppPin} from './pheme-pin-registry.mjs';
 function tarOf(entries){
@@ -87,6 +88,7 @@ function makeFixture({prior=false}={}){
    const r=url.slice(base.length);
    if(r==='/branches/main')return json({protected:s.protected,commit:{sha:s.main}});
    if(r==='/branches/sur-content-history-v2')return json({protected:true,commit:{sha:s.history}});
+   if(r==='/actions/workflows/deploy-pages.yml/runs?branch=main&per_page=10')return json({workflow_runs:[s.run]});
    if(r==='/actions/runs/9999'||r==='/actions/runs/9999/attempts/1')return json(s.run);
    if(r==='/actions/runs/9999/attempts/1/jobs?per_page=100')return json({jobs:[s.job],total_count:1});
    if(r==='/actions/runs/9999/artifacts?per_page=100')return json({artifacts:[s.pmeta,s.qmeta,s.rmeta],total_count:3});
@@ -112,7 +114,7 @@ function makeFixture({prior=false}={}){
   if(url.startsWith(WEB)){const p=decodeURIComponent(new URL(url).pathname.slice('/Pheme/'.length));const b=s.live.get(p);return b?new Response(b):new Response('',{status:404})}
   throw Error('unexpected destination');
  };
- return {s,calls,adapter:createPhemeEvidenceAdapter({fetchImpl})};
+ return {s,calls,adapter:createPhemeEvidenceAdapter({fetchImpl}),discover:createPhemePullDiscovery({fetchImpl,now:()=>now})};
 }
 const qualifyWith=(f,d=dispatch,p=policy)=>qualify({dispatch:d,requestArtifactId:'33333',requestArtifactDigest:requestDigest,policy:p,adapter:f.adapter,now:()=>now});
 function localLedger(t){
@@ -168,4 +170,28 @@ test('PHEME pin cannot reuse live MeTABolic or any independently registered app 
  const f=makeFixture(),prepared=await qualifyWith(f);
  assert.equal(prepared.tuple.publicPinSha256,policy.publicPinSha256);assert.equal(prepared.tuple.registryDigest,policy.registryDigest);
  assert.notEqual(p.registryDigest,policy.registryDigest);
+});
+
+test('held PHEME pull discovery independently finds exact request, refuses scheduler/stale/nonwaiting/mutated request',async()=>{
+ const f=makeFixture(),q=await f.discover(policy);
+ assert.deepEqual(q,{dispatch,requestArtifactId:'33333',requestArtifactDigest:requestDigest});
+ assert.equal(await f.discover(policy,{metadataOnly:true,expected:q}),true);
+ const n=makeFixture();n.s.run.event='schedule';assert.equal(await n.discover(policy),null);
+ const w=makeFixture();w.s.job.steps.pop();assert.equal(await w.discover(policy),null);
+ const bad=makeFixture();bad.s.rmeta.digest='sha256:'+'a'.repeat(64);await assert.rejects(bad.discover(policy));
+ await assert.rejects(f.discover(policy,{metadataOnly:true,expected:{...q,requestArtifactId:'33334'}}));
+});
+test('held pre-key receipt validates digest/freshness; old result remains readable after reviewed registry expansion',async t=>{
+ const f=makeFixture(),prepared=await qualifyWith(f),digest=preparedDigest(prepared),local=localLedger(t);
+ const receipt=await revalidatePrepared({prepared,digest,policy,adapter:f.adapter,now:()=>now});
+ assert.throws(()=>signPhemeReceipt({receipt,policy,ledger:local.ledger,signCanonical:()=>{throw Error('must not access key')},now:()=>now+15001}),/expired/);
+ await assert.rejects(revalidatePrepared({prepared:{...prepared,proof:{}},digest,policy,adapter:f.adapter,now:()=>now}),/tampered/);
+ const signed=signPhemeReceipt({receipt,policy,ledger:local.ledger,signCanonical:b=>crypto.sign('sha256',b,key.privateKey),now:()=>now});
+ const extra=[{appId:'fixture-other',keyId:'fixture-other-2026-1',publicPin:wrong.publicKey.export({format:'der',type:'spki'}).toString('base64')}];
+ const next=new PhemeGitLedger({directory:local.dir,publicPin:pin,reviewedRegistry:registry(extra)});
+ assert.deepEqual(next.resultIfSigned(prepared.tuple),signed);assert.throws(()=>next.reserve(prepared.tuple),/registry mismatch/);
+});
+test('draft production gates hard-fail closed even with fake external enable variable',()=>{
+ const r=spawnSync(process.execPath,['pheme-central-cli-held.mjs','sign'],{encoding:'utf8',env:{...process.env,RUNNER_ENVIRONMENT:'github-hosted',GITHUB_REPOSITORY:'marcusdhaynes/Somniel-SUR-Signer',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',SUR_PHEME_ENABLED:'true',SUR_PHEME_PRIVATE_KEY_B64:'synthetic-invalid-no-private-key'}});
+ assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/held; no network\/key\/state access/);
 });
