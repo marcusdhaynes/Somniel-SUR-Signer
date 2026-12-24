@@ -239,7 +239,8 @@ test('large MeTABolic Pages rollback history qualifies only through independentl
  for(const [p] of f.state.normal)if(p.startsWith('sur-v2/objects/'))assert.ok(live.some(u=>new URL(u).pathname==='/MeTABolic/'+p),'every historical object live verified');
  // Larger metadata bound is not caller-controlled: the qualified archive still cannot exceed 136MiB.
  const bad=runFixture({alter:s=>{s.qa.size_in_bytes=METABOLIC_PAGES_ARCHIVE_MAX}});
- await assert.rejects(()=>qualifyDispatch({...await bad.discover(policy),policy,evidenceAdapter:bad.adapter,now:()=>now}),/artifact metadata invalid/);
+ const badFound=await bad.discover(policy);
+ await assert.rejects(()=>qualifyDispatch({...badFound,policy,evidenceAdapter:bad.adapter,now:()=>now}),/artifact metadata invalid/);
 });
 test('Pages-only reader preserves per-entry, path, duplicate, regular-member, flags, member-name, CRC and aggregate rejection',()=>{
  const small=zipOf(tarOf([['index.html',Buffer.from('fixture')]]),'artifact.tar',true);
