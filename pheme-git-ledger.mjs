@@ -17,8 +17,8 @@ function validateTuple(t){
 }
 function same(a,b){return canonical(a)===canonical(b)}
 export class PhemeGitLedger {
- constructor({directory,fixtureOnly=true,productionEnabled=false,publicPin}){
-   this.directory=directory;this.publicPin=publicPin;this.pinSha256=rejectOtherAppPin(publicPin).sha256;
+ constructor({directory,fixtureOnly=true,productionEnabled=false,publicPin,reviewedRegistry}){
+   this.directory=directory;this.publicPin=publicPin;const proof=rejectOtherAppPin(publicPin,reviewedRegistry);this.pinSha256=proof.sha256;this.registryDigest=proof.registryDigest;
    assert(typeof directory==='string'&&path.isAbsolute(directory),'absolute checkout required');
    const remote=this.git(['remote','get-url','origin']).trim();
    assert(fixtureOnly===true&&productionEnabled===false&&path.isAbsolute(remote),'PHEME ledger held: local isolated fixture only');
@@ -72,7 +72,7 @@ export class PhemeGitLedger {
    const m=strictJson(raw);this.verifyResult(tuple,m);return m;
  }
  reserve(tuple){
-   validateTuple(tuple);
+   validateTuple(tuple);assert(tuple.publicPinSha256===this.pinSha256&&tuple.registryDigest===this.registryDigest,'ledger pin/registry mismatch');
    return this.mutate((state,head)=>{
      const prior=state.apps[APP];
      if(prior){
@@ -107,7 +107,7 @@ export class PhemeGitLedger {
    });
  }
  verifyResult(tuple,manifest){
-   assert(tuple.publicPinSha256===this.pinSha256&&manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
+   assert(tuple.publicPinSha256===this.pinSha256&&tuple.registryDigest===this.registryDigest&&manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
  }
  complete(tuple,manifest){
    validateTuple(tuple);this.verifyResult(tuple,manifest);
