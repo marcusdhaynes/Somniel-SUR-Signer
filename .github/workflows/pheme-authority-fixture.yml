@@ -1,0 +1,30 @@
+name: Isolated PHEME app authority fixtures
+on:
+  push:
+    branches: [verify/pheme-app-authority-exact]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    if: github.repository == 'marcusdhaynes/Somniel-SUR-Signer' && github.ref == 'refs/heads/verify/pheme-app-authority-exact'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: marcusdhaynes/Pheme
+          ref: 9090446d182c245236ac95d3b95c6bdfab4d4a87
+          path: pheme-fixture-source
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - name: Verify existing unchanged MeTABolic central code and fixtures
+        run: |
+          sha256sum -c CENTRAL-SHA256SUMS.txt
+          node --test central.test.mjs
+      - name: Verify isolated PHEME adapter, cross-app denial and local durable ledger
+        env:
+          PHEME_FIXTURE_PATH: ${{ github.workspace }}/pheme-fixture-source
+        run: node --test pheme-authority.test.mjs
