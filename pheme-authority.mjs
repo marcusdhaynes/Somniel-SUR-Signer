@@ -46,14 +46,38 @@ export async function qualify({dispatch,requestArtifactId,requestArtifactDigest,
  const manifest=candidate(dispatch,e,now());
  return {dispatch,requestArtifactId,requestArtifactDigest,manifest,proof:e.proof,tuple:tuple(dispatch,manifest,policy),qualifiedAt:now()};
 }
-export async function revalidateAndSign({prepared,policy,adapter,ledger,signCanonical,now=Date.now}){
- assert(now()-prepared.qualifiedAt>=0&&now()-prepared.qualifiedAt<=10*60000,'prepared proof stale');
+export function preparedDigest(prepared){return sha256(Buffer.from(canonical(prepared)))}
+export function validatePrepared({prepared,digest,policy,now=Date.now}){
+ const q=request(prepared.dispatch),pinProof=rejectOtherAppPin(policy.publicPin,policy.reviewedRegistry);
+ assert(HEX.test(digest)&&preparedDigest(prepared)===digest&&Number.isSafeInteger(prepared.qualifiedAt)&&now()-prepared.qualifiedAt>=0&&now()-prepared.qualifiedAt<=10*60000,'prepared proof stale or tampered');
+ assert(ID.test(prepared.requestArtifactId)&&DIGEST.test(prepared.requestArtifactDigest),'prepared request artifact provenance');
+ assert(pinProof.sha256===policy.publicPinSha256&&pinProof.registryDigest===policy.registryDigest,'reviewed policy pin/registry mismatch');
+ const m=prepared.manifest;
+ assert(!Object.hasOwn(m,'signature')&&m.appId===APP&&m.channel==='stable'&&m.blobBaseUrl===BLOB&&m.createdAt===q.created_at&&sha256(payload(m))===q.descriptor_sha256&&validate(m,{rawBytes:payload(m).length}).ok&&canonical(m.files.map(f=>f.path))===canonical(FILES),'prepared unsigned manifest invalid');
+ assert(canonical(tuple(q,m,policy))===canonical(prepared.tuple),'prepared PHEME release tuple mismatch');return q;
+}
+export async function revalidatePrepared({prepared,digest,policy,adapter,now=Date.now}){
+ validatePrepared({prepared,digest,policy,now});
  const fresh=await qualify({dispatch:prepared.dispatch,requestArtifactId:prepared.requestArtifactId,requestArtifactDigest:prepared.requestArtifactDigest,policy,adapter,now});
  assert(canonical(fresh.manifest)===canonical(prepared.manifest)&&canonical(fresh.tuple)===canonical(prepared.tuple)&&canonical(fresh.proof)===canonical(prepared.proof),'proof changed before sign');
- const t=fresh.tuple,m=fresh.manifest,key=appPin(policy.publicPin,policy.reviewedRegistry),reserved=ledger.reserve(t);
+ return {prepared,digest,checkedAt:now()};
+}
+export function signPhemeReceipt({receipt,policy,ledger,signCanonical,now=Date.now}){
+ assert(Number.isSafeInteger(receipt.checkedAt)&&now()-receipt.checkedAt>=0&&now()-receipt.checkedAt<=15000,'revalidation receipt expired');
+ const {prepared,digest}=receipt;validatePrepared({prepared,digest,policy,now});
+ const t=prepared.tuple,m=prepared.manifest,key=appPin(policy.publicPin,policy.reviewedRegistry);
+ if(typeof ledger.snapshot==='function'){
+  const prior=ledger.snapshot().state.apps[APP];
+  if(prior?.status==='reserved'&&prior.tuple.sourceSha!==t.sourceSha&&prior.tuple.buildNumber<t.buildNumber)ledger.abandonAfterVerifiedMainMove(prior.tuple,t.sourceSha);
+ }
+ const reserved=ledger.reserve(t);
  if(reserved.state==='signed'){assert(payload(reserved.manifest).equals(payload(m))&&reserved.manifest.signature?.keyId===KEY&&verify(reserved.manifest,{[KEY]:key}),'stored response mismatch');return reserved.manifest}
  const bytes=payload(m),sig=Buffer.from(signCanonical(bytes));
  assert(isDer(sig)&&crypto.verify('sha256',bytes,{key,dsaEncoding:'der'},sig),'wrong app signing key');
  const signed={...m,signature:{algorithm:'ecdsa-p256-sha256',keyId:KEY,value:sig.toString('base64')}};
- assert(validate(signed,{rawBytes:Buffer.byteLength(canonical(signed))}).ok,'signed manifest invalid');return ledger.complete(t,signed);
+ assert(validate(signed,{rawBytes:Buffer.byteLength(canonical(signed))}).ok,'signed manifest invalid');
+ return ledger.complete(t,signed);
+}
+export async function revalidateAndSign({prepared,policy,adapter,ledger,signCanonical,now=Date.now}){
+ return signPhemeReceipt({receipt:await revalidatePrepared({prepared,digest:preparedDigest(prepared),policy,adapter,now}),policy,ledger,signCanonical,now});
 }
