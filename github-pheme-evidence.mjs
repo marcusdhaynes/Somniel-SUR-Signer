@@ -35,7 +35,7 @@ export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
    const r=await api(route,{raw:true});assert(r.status===200,'immutable raw GitHub file unavailable');
    bytes=await boundedBytes(r,Math.min(MAX_FILE,x.size+1));assert(bytes.length===x.size,'raw source size mismatch');
   }
-  const oid=crypto.createHash('sha1').update(Buffer.from('blob '+bytes.length+'\\0')).update(bytes).digest('hex');
+  const oid=crypto.createHash('sha1').update(Buffer.from('blob '+bytes.length)).update(Buffer.from([0])).update(bytes).digest('hex');
   assert(oid===x.sha,'immutable Git blob identity mismatch');return bytes;
  }
  async function dir(path,sha,{optional=false}={}){
