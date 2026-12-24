@@ -37,7 +37,10 @@ const candidatePin=point('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a139
 const otherPin=point('7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978','07775510db8ed040293d9ac69f7430dbba7dade63ce982299e04b79d227873d1');
 const source='ed575074db719c38f32e850f116408474130c590',dir=path.resolve('axiom-source/sur/v2-fixture-interface');
 const publisher=await import(pathToFileURL(path.resolve('axiom-source/sur/v2/publisher.mjs')));
-const workflow=fs.readFileSync('axiom-source/.github/workflows/pages.yml');
+const currentWorkflow=fs.readFileSync('axiom-source/.github/workflows/pages.yml');
+// Proposed future reviewed workflow bytes, synthetic only. Actual current Axiom
+// workflow cannot qualify even if someone fabricates future job/evidence names.
+const workflow=Buffer.from('# synthetic approved Axiom qualification workflow\n# axiom-qualified-web axiom-web.tar source-commit.txt Public delivery / exact Axiom bytes\n');
 const workflowDigest='sha256:'+sha256(workflow),now=Date.parse('2026-12-23T13:00:00Z');
 const other={appId:'pheme',keyId:'pheme-sur-2026-1',spki:otherPin}; // synthetic reviewed entry, not a real PHEME pin
 function fixture(){
@@ -89,7 +92,10 @@ test('reject cross-app dispatch, stale/wrong run, source/workflow drift, missing
  }
 });
 test('current ordinary Pages lacks mandatory qualified source marker/artifact, fails explicit reviewed policy gate',()=>{
- const f=fixture();f.e.artifact.name='github-pages';
+ const f=fixture();
+ const old={...f.p,workflowDigest:'sha256:'+sha256(currentWorkflow)};
+ assert.throws(()=>recomputeAxiomFixture(f.q,{...f.e,workflowBytes:currentWorkflow},old,now),/qualified workflow capability missing/);
+ f.e.artifact.name='github-pages';
  assert.throws(()=>recomputeAxiomFixture(f.q,f.e,f.p,now),/qualified artifact/);
  f.e.artifact.name=f.p.artifactName;delete f.e.deployment.artifactDigest;
  assert.throws(()=>recomputeAxiomFixture(f.q,f.e,f.p,now),/deployment evidence/);
