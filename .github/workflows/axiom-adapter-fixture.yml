@@ -1,0 +1,32 @@
+name: Central Axiom isolated adapter fixture
+on:
+  push:
+    branches: [verify/axiom-adapter-isolated]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: marcusdhaynes/Axiom
+          ref: ed575074db719c38f32e850f116408474130c590
+          path: axiom-source
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - name: Prepare exact pinned public Axiom source
+        working-directory: axiom-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ed575074db719c38f32e850f116408474130c590
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
+          ./node_modules/.bin/esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
+          mkdir sur/v2-fixture-interface
+          cp index.html app.js codec.mjs jpeg-engine.mjs manifest.webmanifest icon.svg sur/v2-fixture-interface/
+          cp node_modules/purejsimage/LICENSE sur/v2-fixture-interface/LICENSE-purejsimage.txt
+      - run: node --test adapters/axiom-authority-fixture.test.mjs
