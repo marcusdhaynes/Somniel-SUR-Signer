@@ -41,7 +41,7 @@ export function candidate(q,e,now){
 }
 export function tuple(q,m,p){return {appId:APP,keyId:KEY,sourceSha:q.source_sha,runId:q.run_id,runAttempt:q.run_attempt,descriptorSha256:q.descriptor_sha256,buildNumber:m.buildNumber,artifactDigest:q.artifact_digest,workflowDigest:p.workflowDigest,registryDigest:p.registryDigest,publicPinSha256:p.publicPinSha256}}
 export async function qualify({dispatch,requestArtifactId,requestArtifactDigest,policy,adapter,now=Date.now}){
- request(dispatch);const pinProof=rejectOtherAppPin(policy.publicPin,policy.reviewedRegistry);assert(pinProof.sha256===policy.publicPinSha256&&pinProof.registryDigest===policy.registryDigest,'reviewed policy pin/registry mismatch');assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'request artifact provenance');
+ request(dispatch);assert(policy?.reviewedRegistry,'reviewed public registry required');const pinProof=rejectOtherAppPin(policy.publicPin,policy.reviewedRegistry);assert(pinProof.sha256===policy.publicPinSha256&&pinProof.registryDigest===policy.registryDigest,'reviewed policy pin/registry mismatch');assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'request artifact provenance');
  const e=await adapter.inspect({dispatch,requestArtifactId,requestArtifactDigest,policy});
  const manifest=candidate(dispatch,e,now());
  return {dispatch,requestArtifactId,requestArtifactDigest,manifest,proof:e.proof,tuple:tuple(dispatch,manifest,policy),qualifiedAt:now()};
