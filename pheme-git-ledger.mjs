@@ -6,6 +6,8 @@ import {canonical,payload,sha256,verify,validate} from './protocol.mjs';
 import {strictJson} from './strict-json.mjs';
 import {assert} from './archive.mjs';
 import {rejectOtherAppPin} from './pheme-pin-registry.mjs';
+// Deliberate hard hold; only separately approved reviewed code can release it.
+const PHEME_PRODUCTION_LEDGER_RELEASED=false;
 const BRANCH='refs/heads/sur-signer-state-pheme';
 const REPO='marcusdhaynes/Somniel-SUR-Signer';
 const APP='pheme', KEY_ID='pheme-sur-2026-1';
@@ -21,7 +23,8 @@ export class PhemeGitLedger {
    this.directory=directory;this.publicPin=publicPin;const proof=rejectOtherAppPin(publicPin,reviewedRegistry);this.pinSha256=proof.sha256;this.registryDigest=proof.registryDigest;
    assert(typeof directory==='string'&&path.isAbsolute(directory),'absolute checkout required');
    const remote=this.git(['remote','get-url','origin']).trim();
-   assert(fixtureOnly===true&&productionEnabled===false&&path.isAbsolute(remote),'PHEME ledger held: local isolated fixture only');
+   if(fixtureOnly)assert(productionEnabled===false&&path.isAbsolute(remote),'PHEME fixture requires local isolated origin');
+   else assert(PHEME_PRODUCTION_LEDGER_RELEASED&&productionEnabled===true&&process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.GITHUB_REPOSITORY===REPO&&process.env.GITHUB_REF==='refs/heads/main'&&process.env.GITHUB_REF_PROTECTED==='true'&&['https://github.com/'+REPO,'https://github.com/'+REPO+'.git'].includes(remote),'PHEME production ledger held or wrong central origin/ref');
  }
  git(args,{input,env,allowFailure=false}={}){
    const childEnv={...process.env,GIT_TERMINAL_PROMPT:'0',...env};
@@ -107,10 +110,11 @@ export class PhemeGitLedger {
    });
  }
  verifyResult(tuple,manifest){
-   assert(tuple.publicPinSha256===this.pinSha256&&tuple.registryDigest===this.registryDigest&&manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
+   // A historical result remains readable after reviewed registry extension; new reserve/complete still require the current registry.
+   assert(tuple.publicPinSha256===this.pinSha256&&manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
  }
  complete(tuple,manifest){
-   validateTuple(tuple);this.verifyResult(tuple,manifest);
+   validateTuple(tuple);assert(tuple.registryDigest===this.registryDigest,'new result registry mismatch');this.verifyResult(tuple,manifest);
    const raw=canonical(manifest)+'\n',file=resultName(tuple);
    return this.mutate((state,head)=>{
      const prior=state.apps[APP];assert(prior&&same(prior.tuple,tuple),'reservation lost');
