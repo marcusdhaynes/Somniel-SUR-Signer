@@ -1,4 +1,5 @@
 // Exact PHEME GitHub/Pages evidence adapter, held independently of production.
+import crypto from 'node:crypto';
 import {assert,readTar,singleZipMember} from './archive.mjs';
 import {boundedBytes,readJson} from './github-oidc.mjs';
 import {strictJson} from './strict-json.mjs';
@@ -14,9 +15,9 @@ function inspectV2(m,raw,pin){
 }
 export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
  const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'somniel-pheme-signer'};
- async function api(resource,{accept404=false}={}){
+ async function api(resource,{accept404=false,raw=false}={}){
   assert(resource===''||typeof resource==='string'&&resource.startsWith('/')&&!resource.startsWith('//'),'bad fixed API resource');
-  const get=token=>fetchImpl(API+resource,{method:'GET',redirect:'manual',headers:{...headers,...(token?{Authorization:'Bearer '+token}:{})},signal:AbortSignal.timeout(20000)});
+  const get=token=>fetchImpl(API+resource,{method:'GET',redirect:'manual',headers:{...headers,...(raw?{Accept:'application/vnd.github.raw+json'}:{}),...(token?{Authorization:'Bearer '+token}:{})},signal:AbortSignal.timeout(20000)});
   let r=await get(null);
   if([401,403,404].includes(r.status)&&readToken){await r.body?.cancel().catch(()=>{});const tok=await readToken();assert(typeof tok==='string'&&tok.length>=20&&!/[\r\n]/.test(tok),'invalid app reader token');r=await get(tok)}
   if(accept404&&r.status===404){await r.body?.cancel().catch(()=>{});return null}return r;
@@ -24,7 +25,18 @@ export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
  async function json(resource,opts){const r=await api(resource,opts);return r===null?null:readJson(r,MAX_JSON)}
  async function file(path,sha,{optional=false}={}){
   assert((safePath(path)||path==='.github/workflows/deploy-pages.yml')&&SHA.test(sha),'invalid content request');
-  const x=await json('/contents/'+path+'?ref='+sha,{accept404:optional});return x===null?null:content(x);
+  const route='/contents/'+path+'?ref='+sha,x=await json(route,{accept404:optional});
+  if(x===null)return null;
+  assert(x.type==='file'&&SHA.test(x.sha)&&Number.isSafeInteger(x.size)&&x.size>=0&&x.size<=MAX_FILE,'exact regular source metadata');
+  let bytes;
+  if(x.encoding==='base64')bytes=content(x);
+  else{
+   assert(x.encoding==='none'&&x.size>1024*1024,'unsupported source encoding');
+   const r=await api(route,{raw:true});assert(r.status===200,'immutable raw GitHub file unavailable');
+   bytes=await boundedBytes(r,Math.min(MAX_FILE,x.size+1));assert(bytes.length===x.size,'raw source size mismatch');
+  }
+  const oid=crypto.createHash('sha1').update(Buffer.from('blob '+bytes.length+'\\0')).update(bytes).digest('hex');
+  assert(oid===x.sha,'immutable Git blob identity mismatch');return bytes;
  }
  async function dir(path,sha,{optional=false}={}){
   assert(safePath(path)&&SHA.test(sha),'invalid directory request');
