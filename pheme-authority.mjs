@@ -1,0 +1,62 @@
+// PHEME-only authority. Deliberately not imported by existing production CLI/workflow.
+import crypto from 'node:crypto';
+import {assert} from './archive.mjs';
+import {canonical,payload,sha256,verify,validate,isDer,PINNED_B64} from './protocol.mjs';
+export const APP='pheme',REPO='marcusdhaynes/Pheme',KEY='pheme-sur-2026-1',REPO_ID='1439118369',OWNER_ID='16930129';
+export const WEB='https://marcusdhaynes.github.io/Pheme/',BLOB=WEB+'sur-v2/objects/',LEGACY_SHA='107a851043e8bfc5c3958ea0cb957476f57eabc67a29d00827fffcb3a9422532';
+export const FILES=['app.js','data/countries.json','data/outlets.json','data/political-groups.json','data/sections.json','icon.svg','index.html','manifest.webmanifest','news-engine.js','styles.css','updates/updates.css','updates/updates.js'];
+export const NORMAL=[...FILES,'news/stories.json','sw.js'].sort();
+export const SHA=/^[a-f0-9]{40}$/,HEX=/^[a-f0-9]{64}$/,ID=/^[1-9][0-9]{0,19}$/,DIGEST=/^sha256:[a-f0-9]{64}$/;
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,DATE=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const FIELDS=['request_id','repository','app_id','source_sha','run_id','run_attempt','artifact_id','artifact_digest','created_at','descriptor_sha256'].sort();
+export function request(q){
+ assert(q&&Object.keys(q).sort().join('\n')===FIELDS.join('\n')&&Object.values(q).every(v=>typeof v==='string'),'request shape');
+ assert(q.repository===REPO&&q.app_id===APP&&SHA.test(q.source_sha)&&UUID.test(q.request_id)&&[q.run_id,q.run_attempt,q.artifact_id].every(v=>ID.test(v))&&DIGEST.test(q.artifact_digest)&&HEX.test(q.descriptor_sha256)&&DATE.test(q.created_at),'wrong request identity');
+ return q;
+}
+export function appPin(pin){
+ assert(typeof pin==='string'&&pin!==PINNED_B64,'app-specific pin required');
+ const bytes=Buffer.from(pin,'base64');assert(bytes.length===91&&bytes.toString('base64')===pin,'canonical SPKI required');
+ const k=crypto.createPublicKey({key:bytes,format:'der',type:'spki'});
+ assert(k.asymmetricKeyType==='ec'&&k.asymmetricKeyDetails?.namedCurve==='prime256v1','P-256 pin required');
+ return k;
+}
+export function reviewedPolicy(workflowDigest,publicPin,{genesisApproved=false}={}){
+ assert(DIGEST.test(workflowDigest),'independent approved workflow digest required');appPin(publicPin);
+ return Object.freeze({repository:REPO,appId:APP,repositoryId:REPO_ID,ownerId:OWNER_ID,workflowPath:'.github/workflows/deploy-pages.yml',workflowDigest,publicPin,genesisApproved:genesisApproved===true,legacySha:LEGACY_SHA});
+}
+export function normalProjection(tree,sourceSha){
+ assert(SHA.test(sourceSha),'source SHA');
+ const out=new Map(NORMAL.map(p=>{const b=tree.get(p);assert(Buffer.isBuffer(b),'missing source '+p);return [p,b]}));
+ const sw=out.get('sw.js').toString('utf8');assert(sw.split('SOMNIEL_SHELL_BUILD').length===2,'worker stamp missing/ambiguous');
+ out.set('sw.js',Buffer.from(sw.replace('SOMNIEL_SHELL_BUILD',sourceSha)));return out;
+}
+export function candidate(q,e,now){
+ request(q);const created=Date.parse(q.created_at),started=Date.parse(e.startedAt);
+ assert(Number.isFinite(created)&&Number.isFinite(started)&&created>=started&&created<=now+30000&&now-created<=30*60000,'request stale/outside run');
+ const files=FILES.map(path=>{const b=e.tree.get(path);assert(Buffer.isBuffer(b),'missing signed source '+path);return {path,kind:path.startsWith('data/')?'content':'interface',sha256:sha256(b),sizeBytes:b.length}});
+ const tree=sha256(Buffer.from(files.map(f=>f.path+':'+f.sha256).join('\n'))).slice(0,16),buildNumber=1_000_000+e.runNumber;
+ assert(Number.isSafeInteger(buildNumber)&&buildNumber<=2147483647&&buildNumber>e.floor,'build floor');
+ assert(!e.prior||canonical(e.prior.files)!==canonical(files),'unchanged content');
+ const m={schemaVersion:2,appId:APP,channel:'stable',releaseId:'pheme-'+tree+'-'+buildNumber,version:'1.0.0',buildNumber,createdAt:q.created_at,expiresAt:null,minNativeVersion:'1.0.0',minSurVersion:'0.1.0',bridge:{min:1,max:1},entrypoint:'index.html',blobBaseUrl:BLOB,files,totalSizeBytes:files.reduce((a,b)=>a+b.sizeBytes,0),rollout:{percent:100},health:{timeoutMs:8000,requiredChecks:['booted','pheme-news-object']}};
+ assert(validate(m,{rawBytes:payload(m).length}).ok&&sha256(payload(m))===q.descriptor_sha256,'independent descriptor mismatch');
+ return m;
+}
+export function tuple(q,m,p){return {appId:APP,keyId:KEY,sourceSha:q.source_sha,runId:q.run_id,runAttempt:q.run_attempt,descriptorSha256:q.descriptor_sha256,buildNumber:m.buildNumber,artifactDigest:q.artifact_digest,workflowDigest:p.workflowDigest}}
+export async function qualify({dispatch,requestArtifactId,requestArtifactDigest,policy,adapter,now=Date.now}){
+ request(dispatch);assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'request artifact provenance');
+ const e=await adapter.inspect({dispatch,requestArtifactId,requestArtifactDigest,policy});
+ const manifest=candidate(dispatch,e,now());
+ return {dispatch,requestArtifactId,requestArtifactDigest,manifest,proof:e.proof,tuple:tuple(dispatch,manifest,policy),qualifiedAt:now()};
+}
+export async function revalidateAndSign({prepared,policy,adapter,ledger,signCanonical,now=Date.now}){
+ assert(now()-prepared.qualifiedAt>=0&&now()-prepared.qualifiedAt<=10*60000,'prepared proof stale');
+ const fresh=await qualify({dispatch:prepared.dispatch,requestArtifactId:prepared.requestArtifactId,requestArtifactDigest:prepared.requestArtifactDigest,policy,adapter,now});
+ assert(canonical(fresh.manifest)===canonical(prepared.manifest)&&canonical(fresh.tuple)===canonical(prepared.tuple)&&canonical(fresh.proof)===canonical(prepared.proof),'proof changed before sign');
+ const t=fresh.tuple,m=fresh.manifest,key=appPin(policy.publicPin),reserved=ledger.reserve(t);
+ if(reserved.state==='signed'){assert(payload(reserved.manifest).equals(payload(m))&&reserved.manifest.signature?.keyId===KEY&&verify(reserved.manifest,{[KEY]:key}),'stored response mismatch');return reserved.manifest}
+ const bytes=payload(m),sig=Buffer.from(signCanonical(bytes));
+ assert(isDer(sig)&&crypto.verify('sha256',bytes,{key,dsaEncoding:'der'},sig),'wrong app signing key');
+ const signed={...m,signature:{algorithm:'ecdsa-p256-sha256',keyId:KEY,value:sig.toString('base64')}};
+ assert(validate(signed,{rawBytes:Buffer.byteLength(canonical(signed))}).ok,'signed manifest invalid');return ledger.complete(t,signed);
+}
