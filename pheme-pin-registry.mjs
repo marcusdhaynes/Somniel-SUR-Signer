@@ -26,7 +26,7 @@ export function registry(additional=[]){
   assert(!byId.has(p.keyId)&&!hashes.has(h),'duplicate registered public key');
   byId.set(p.keyId,Object.freeze({...p}));hashes.add(h);
  }
- const entries=Object.freeze([...byId.values()].sort((a,b)=>a.keyId.localeCompare(b.keyId)));
+ const entries=Object.freeze([...byId.values()].sort((a,b)=>a.keyId<b.keyId?-1:a.keyId>b.keyId?1:0));
  return Object.freeze({entries,additional:Object.freeze(additional.map(p=>Object.freeze({...p}))),digest:sha256(Buffer.from(canonical(entries)))});
 }
 export function rejectOtherAppPin(pin,reviewedRegistry){
