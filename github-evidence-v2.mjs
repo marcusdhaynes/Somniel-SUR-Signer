@@ -1,4 +1,4 @@
-import {assert,readTar,singleZipMember} from './archive.mjs';
+import {assert,readTar,singleZipMember,readMetabolicPagesArchive,METABOLIC_PAGES_ARCHIVE_MAX} from './archive.mjs';
 import {strictJson} from './strict-json.mjs';
 import {boundedBytes,readJson} from './github-oidc.mjs';
 import {sha256,verify,validate,KEY_ID,PINNED_B64} from './protocol.mjs';
@@ -102,11 +102,13 @@ export function createGithubEvidenceAdapter({fetchImpl=fetch,readToken=null,publ
    const result=await apiJson('/actions/runs/'+safeId(r.runId)+'/artifacts?per_page=100');
    assert(Array.isArray(result.artifacts)&&result.total_count===result.artifacts.length&&result.artifacts.length<=100,'artifact pagination/ambiguity');
    async function select(name,expectedId,expectedDigest){
+     // Only the fixed, independently selected ordinary Pages artifact gets a separate bound.
+     const maxArchive=name==='github-pages'?METABOLIC_PAGES_ARCHIVE_MAX:MAX_ARCHIVE;
      const matches=result.artifacts.filter(a=>a.name===name&&a.expired===false);
      assert(matches.length===1,'missing/duplicate immutable artifact: '+name);
      const id=objId(matches[0].id);safeId(id);
      const a=await apiJson('/actions/artifacts/'+id);
-     assert(objId(a.id)===id&&a.name===name&&a.expired===false&&D.test(a.digest)&&a.digest===matches[0].digest&&Number.isSafeInteger(a.size_in_bytes)&&a.size_in_bytes>0&&a.size_in_bytes<=MAX_ARCHIVE,'artifact metadata invalid');
+     assert(objId(a.id)===id&&a.name===name&&a.expired===false&&D.test(a.digest)&&a.digest===matches[0].digest&&Number.isSafeInteger(a.size_in_bytes)&&a.size_in_bytes>0&&a.size_in_bytes<=maxArchive,'artifact metadata invalid');
      assert(objId(a.workflow_run?.id)===r.runId&&a.workflow_run.head_sha===r.sourceSha&&objId(a.workflow_run.repository_id)===REPO_ID&&objId(a.workflow_run.head_repository_id)===REPO_ID,'artifact source/run metadata mismatch');
      if(expectedId)assert(id===expectedId&&a.digest===expectedDigest,'caller artifact mismatch');
      withinArtifactAttempt(a,run,pkg);
@@ -127,7 +129,7 @@ export function createGithubEvidenceAdapter({fetchImpl=fetch,readToken=null,publ
      response=await fetchImpl(u.href,{method:'GET',redirect:'error',headers:{'User-Agent':'somniel-sur-signer'},signal:AbortSignal.timeout(60000)});
    }
    assert(response.status===200,'artifact download unavailable');
-   const bytes=await boundedBytes(response,MAX_ARCHIVE);
+   const bytes=await boundedBytes(response,a.name==='github-pages'?METABOLIC_PAGES_ARCHIVE_MAX:MAX_ARCHIVE);
    assert('sha256:'+sha256(bytes)===a.digest,'downloaded archive digest mismatch');return bytes;
  }
  async function history(branchName,required){
@@ -184,7 +186,7 @@ export function createGithubEvidenceAdapter({fetchImpl=fetch,readToken=null,publ
      const {qualified,pages}=await artifacts(r,run,pkg);
      const qualifiedZip=await archiveBytes(qualified),pagesZip=await archiveBytes(pages);
      const qualifiedFiles=readTar(singleZipMember(qualifiedZip,'metabolic-web.tar'));
-     const normal=readTar(singleZipMember(pagesZip,'artifact.tar'));
+     const normal=readMetabolicPagesArchive(pagesZip);
      sameFiles(normal,qualifiedFiles);
      const marker=Buffer.from('name="metabolic-build" content="'+r.sourceSha+'"');
      assert(qualifiedFiles.get('index.html')?.includes(marker),'normal artifact source marker');
