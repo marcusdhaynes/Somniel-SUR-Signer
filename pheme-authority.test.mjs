@@ -77,7 +77,7 @@ function makeFixture({prior=false}={}){
  const job={name:'Test and deploy PHEME',status:'in_progress',run_id:9999,head_sha:source,steps};
  const s={main:source,protected:true,history,pending:false,run,job,qmeta,pmeta,rmeta,live:new Map(page),tree:new Map(tree),legacy:old,priorFiles};
  const calls=[];
- const json=(b,status=200)=>Response.json(b,{status}),file=b=>({type:'file',encoding:'base64',content:b.toString('base64'),size:b.length});
+ const json=(b,status=200)=>Response.json(b,{status}),file=b=>({type:'file',encoding:b.length>1024*1024?'none':'base64',content:b.length>1024*1024?'':b.toString('base64'),size:b.length,sha:crypto.createHash('sha1').update(Buffer.from('blob '+b.length)).update(Buffer.from([0])).update(b).digest('hex')});
  const base='https://api.github.com/repos/'+REPO;
  const fetchImpl=async(url,opts)=>{
   url=String(url);calls.push(url);assert.equal(opts.method,'GET');
@@ -103,7 +103,7 @@ function makeFixture({prior=false}={}){
    if(r==='/contents/sur/stable.json?ref='+source)return json(file(s.legacy));
    if(r==='/contents/sur/objects?ref='+source)return json(objectNames.map(name=>({name,type:'file'})));
    const p=r.match(/^\/contents\/(.+)\?ref=[a-f0-9]{40}$/)?.[1];
-   if(s.tree.has(p))return json(file(s.tree.get(p)));
+   if(s.tree.has(p)){const b=s.tree.get(p);return opts.headers?.Accept==='application/vnd.github.raw+json'?new Response(b):json(file(b));}
    if(normal.has(p)&&p.startsWith('sur/objects/'))return json(file(normal.get(p)));
    throw Error('unexpected API '+r);
   }
