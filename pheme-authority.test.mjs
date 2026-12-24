@@ -11,6 +11,7 @@ import {crc32} from './archive.mjs';
 import {createPhemeEvidenceAdapter} from './github-pheme-evidence.mjs';
 import {APP,REPO,KEY,FILES,NORMAL,WEB,BLOB,reviewedPolicy,normalProjection,qualify,revalidateAndSign} from './pheme-authority.mjs';
 import {PhemeGitLedger} from './pheme-git-ledger.mjs';
+import {knownRegisteredPins,registry,rejectOtherAppPin} from './pheme-pin-registry.mjs';
 function tarOf(entries){
  const chunks=[];
  for(const [name,data,type=48] of entries){
@@ -151,4 +152,20 @@ test('non-genesis historical signed v2 archive and live prior verified; tamper/r
  const result=await qualifyWith(f,dispatch,policyNoGenesis);assert.equal(result.manifest.buildNumber,1000042);assert(result.proof.stableHash);
  const g=makeFixture({prior:true});const name=[...g.s.priorFiles.keys()].find(n=>n.startsWith('objects/'));g.s.priorFiles.set(name,Buffer.from('tamper'));await assert.rejects(qualifyWith(g,dispatch,policyNoGenesis),/corrupt history object/);
  const h=makeFixture({prior:true});h.s.live.set('sur-v2/stable.json',Buffer.from('tamper'));await assert.rejects(qualifyWith(h,dispatch,policyNoGenesis),/live bytes differ/);
+});
+
+test('PHEME pin cannot reuse live MeTABolic or any independently registered app public SPKI',async()=>{
+ const live=knownRegisteredPins.find(p=>p.appId==='metabolic');assert(live);
+ assert.equal(sha256(Buffer.from(live.publicPin,'base64')),'c89c840d0abe2292058531e725476758aae704fef5d182365213091e362483aa');
+ assert.throws(()=>reviewedPolicy(policy.workflowDigest,live.publicPin),/reuses/);
+ assert.throws(()=>reviewedPolicy(policy.workflowDigest,PINNED_B64),/reuses/);
+ const other=wrong.publicKey.export({format:'der',type:'spki'}).toString('base64'),extra=[{appId:'fixture-other',keyId:'fixture-other-2026-1',publicPin:other}];
+ assert.throws(()=>reviewedPolicy(policy.workflowDigest,other,{additionalRegisteredPins:extra}),/reuses/);
+ const p=reviewedPolicy(policy.workflowDigest,pin,{genesisApproved:true,additionalRegisteredPins:extra});
+ assert.equal(p.reviewedRegistry.entries.length,3);
+ assert.throws(()=>rejectOtherAppPin(pin,{...p.reviewedRegistry,entries:p.reviewedRegistry.entries.slice(1)}),/registry changed/);
+ await assert.rejects(qualifyWith(makeFixture(),dispatch,{...p,reviewedRegistry:registry()}),/registry mismatch/);
+ const f=makeFixture(),prepared=await qualifyWith(f);
+ assert.equal(prepared.tuple.publicPinSha256,policy.publicPinSha256);assert.equal(prepared.tuple.registryDigest,policy.registryDigest);
+ assert.notEqual(p.registryDigest,policy.registryDigest);
 });
