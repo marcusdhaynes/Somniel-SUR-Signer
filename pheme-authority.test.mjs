@@ -55,14 +55,27 @@ const manifest={schemaVersion:2,appId:APP,channel:'stable',releaseId:'pheme-'+re
 const qa=zipOf(tarOf(FILES.map(p=>[p,tree.get(p)])),'pheme-web.tar',true),pa=zipOf(tarOf([...normal]),'artifact.tar',true);
 const dispatch={request_id:'12345678-1234-4123-8123-123456789abc',repository:REPO,app_id:APP,source_sha:source,run_id:'9999',run_attempt:'1',artifact_id:'12345',artifact_digest:'sha256:'+sha256(qa),created_at:manifest.createdAt,descriptor_sha256:sha256(payload(manifest))};
 const rq=zipOf(Buffer.from(JSON.stringify(dispatch)),'request.json',true),requestDigest='sha256:'+sha256(rq);
-function makeFixture(){
+function makeFixture({prior=false}={}){
+ const page=new Map(normal),priorFiles=new Map();
+ if(prior){
+  const prevBytes=Buffer.from('historical index fixture');
+  const previous=files.map(f=>f.path==='index.html'?{...f,sha256:sha256(prevBytes),sizeBytes:prevBytes.length}:f);
+  const treeHash=sha256(Buffer.from(previous.map(f=>f.path+':'+f.sha256).join('\n'))).slice(0,16);
+  const m={...manifest,releaseId:'pheme-'+treeHash+'-1000041',buildNumber:1000041,files:previous,totalSizeBytes:previous.reduce((a,b)=>a+b.sizeBytes,0)};
+  m.signature={algorithm:'ecdsa-p256-sha256',keyId:KEY,value:crypto.sign('sha256',payload(m),key.privateKey).toString('base64')};
+  const raw=Buffer.from(canonical(m));
+  priorFiles.set('stable.json',raw);priorFiles.set('releases/'+m.releaseId+'.json',raw);
+  for(const f of previous)priorFiles.set('objects/'+f.sha256,f.path==='index.html'?prevBytes:tree.get(f.path));
+  for(const [name,b] of priorFiles)page.set('sur-v2/'+name,b);
+ }
+ const pageZip=prior?zipOf(tarOf([...page]),'artifact.tar',true):pa;
  const metadata=(id,name,bytes)=>({id,name,expired:false,size_in_bytes:bytes.length,digest:'sha256:'+sha256(bytes),created_at:'2026-12-24T01:58:20Z',workflow_run:{id:9999,head_sha:source,repository_id:1439118369,head_repository_id:1439118369}});
- const qmeta=metadata(12345,'pheme-sur-qualified-9999-1',qa),pmeta=metadata(22222,'github-pages-9999-1',pa),rmeta=metadata(33333,'pheme-sur-request-9999-1',rq);
+ const qmeta=metadata(12345,'pheme-sur-qualified-9999-1',qa),pmeta=metadata(22222,'github-pages-9999-1',pageZip),rmeta=metadata(33333,'pheme-sur-request-9999-1',rq);
  const run={id:9999,run_attempt:1,repository:{id:1439118369},head_repository:{id:1439118369},head_sha:source,head_branch:'main',event:'push',path:'.github/workflows/deploy-pages.yml',run_number:42,run_started_at:'2026-12-24T01:58:00Z',status:'in_progress'};
  const steps=['Check out PHEME','Confirm exact event checkout','Validate JavaScript','Stage static app','Upload PHEME site','Check that this edition is still current','Publish live edition','Confirm exact normal public bytes','Upload qualified PHEME static source','Publish immutable SUR signing request'].map(name=>({name,status:'completed',conclusion:'success',started_at:'2026-12-24T01:58:10Z',completed_at:'2026-12-24T01:59:10Z'}));
  steps.push({name:'Read immutable signed result from protected central pull authority',status:'in_progress'});
  const job={name:'Test and deploy PHEME',status:'in_progress',run_id:9999,head_sha:source,steps};
- const s={main:source,protected:true,history,pending:false,run,job,qmeta,pmeta,rmeta,live:new Map(normal),tree:new Map(tree),legacy:old};
+ const s={main:source,protected:true,history,pending:false,run,job,qmeta,pmeta,rmeta,live:new Map(page),tree:new Map(tree),legacy:old,priorFiles};
  const calls=[];
  const json=(b,status=200)=>Response.json(b,{status}),file=b=>({type:'file',encoding:'base64',content:b.toString('base64'),size:b.length});
  const base='https://api.github.com/repos/'+REPO;
@@ -77,11 +90,16 @@ function makeFixture(){
    if(r==='/actions/runs/9999/attempts/1/jobs?per_page=100')return json({jobs:[s.job],total_count:1});
    if(r==='/actions/runs/9999/artifacts?per_page=100')return json({artifacts:[s.pmeta,s.qmeta,s.rmeta],total_count:3});
    if(r==='/actions/artifacts/12345')return json(s.qmeta);if(r==='/actions/artifacts/22222')return json(s.pmeta);if(r==='/actions/artifacts/33333')return json(s.rmeta);
-   if(r==='/actions/artifacts/12345/zip')return new Response(qa);if(r==='/actions/artifacts/22222/zip')return new Response(pa);if(r==='/actions/artifacts/33333/zip')return new Response(rq);
+   if(r==='/actions/artifacts/12345/zip')return new Response(qa);if(r==='/actions/artifacts/22222/zip')return new Response(pageZip);if(r==='/actions/artifacts/33333/zip')return new Response(rq);
    if(r==='/pages/deployments/'+source)return json({status:'succeed'});
    if(r==='/contents/.github/workflows/deploy-pages.yml?ref='+source)return json(file(workflow));
    if(r==='/contents/pending.json?ref='+s.history)return s.pending?json(file(Buffer.from('{}'))):json({},404);
-   if(r.startsWith('/contents/feed/')&&r.endsWith('?ref='+s.history))return json({},404);
+   if(r.startsWith('/contents/feed/')&&r.endsWith('?ref='+s.history)){
+    const name=r.slice('/contents/feed/'.length,r.indexOf('?'));
+    if(s.priorFiles.has(name))return json(file(s.priorFiles.get(name)));
+    if(['objects','releases'].includes(name)&&s.priorFiles.size)return json([...s.priorFiles.keys()].filter(p=>p.startsWith(name+'/')).map(p=>({type:'file',name:p.split('/')[1]})));
+    return json({},404);
+   }
    if(r==='/contents/sur/stable.json?ref='+source)return json(file(s.legacy));
    if(r==='/contents/sur/objects?ref='+source)return json(objectNames.map(name=>({name,type:'file'})));
    const p=r.match(/^\/contents\/(.+)\?ref=[a-f0-9]{40}$/)?.[1];
@@ -126,4 +144,11 @@ test('recheck whole live evidence at signing and reject unrelated signing key',a
  const f=makeFixture(),prepared=await qualifyWith(f),{ledger}=localLedger(t);f.s.live.set('styles.css',Buffer.from('drift'));
  await assert.rejects(revalidateAndSign({prepared,policy,adapter:f.adapter,ledger,signCanonical:()=>{throw Error('must not sign')},now:()=>now}),/live bytes differ/);
  const g=makeFixture();await assert.rejects(revalidateAndSign({prepared,policy,adapter:g.adapter,ledger,signCanonical:b=>crypto.sign('sha256',b,wrong.privateKey),now:()=>now}),/wrong app signing key/);
+});
+
+test('non-genesis historical signed v2 archive and live prior verified; tamper/rollback denied',async()=>{
+ const policyNoGenesis={...policy,genesisApproved:false},f=makeFixture({prior:true});
+ const result=await qualifyWith(f,dispatch,policyNoGenesis);assert.equal(result.manifest.buildNumber,1000042);assert(result.proof.stableHash);
+ const g=makeFixture({prior:true});const name=[...g.s.priorFiles.keys()].find(n=>n.startsWith('objects/'));g.s.priorFiles.set(name,Buffer.from('tamper'));await assert.rejects(qualifyWith(g,dispatch,policyNoGenesis),/corrupt history object/);
+ const h=makeFixture({prior:true});h.s.live.set('sur-v2/stable.json',Buffer.from('tamper'));await assert.rejects(qualifyWith(h,dispatch,policyNoGenesis),/live bytes differ/);
 });
