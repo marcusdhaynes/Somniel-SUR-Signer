@@ -1,7 +1,8 @@
 // PHEME-only authority. Deliberately not imported by existing production CLI/workflow.
 import crypto from 'node:crypto';
 import {assert} from './archive.mjs';
-import {canonical,payload,sha256,verify,validate,isDer,PINNED_B64} from './protocol.mjs';
+import {canonical,payload,sha256,verify,validate,isDer} from './protocol.mjs';
+import {registry,rejectOtherAppPin} from './pheme-pin-registry.mjs';
 export const APP='pheme',REPO='marcusdhaynes/Pheme',KEY='pheme-sur-2026-1',REPO_ID='1439118369',OWNER_ID='16930129';
 export const WEB='https://marcusdhaynes.github.io/Pheme/',BLOB=WEB+'sur-v2/objects/',LEGACY_SHA='107a851043e8bfc5c3958ea0cb957476f57eabc67a29d00827fffcb3a9422532';
 export const FILES=['app.js','data/countries.json','data/outlets.json','data/political-groups.json','data/sections.json','icon.svg','index.html','manifest.webmanifest','news-engine.js','styles.css','updates/updates.css','updates/updates.js'];
@@ -14,16 +15,12 @@ export function request(q){
  assert(q.repository===REPO&&q.app_id===APP&&SHA.test(q.source_sha)&&UUID.test(q.request_id)&&[q.run_id,q.run_attempt,q.artifact_id].every(v=>ID.test(v))&&DIGEST.test(q.artifact_digest)&&HEX.test(q.descriptor_sha256)&&DATE.test(q.created_at),'wrong request identity');
  return q;
 }
-export function appPin(pin){
- assert(typeof pin==='string'&&pin!==PINNED_B64,'app-specific pin required');
- const bytes=Buffer.from(pin,'base64');assert(bytes.length===91&&bytes.toString('base64')===pin,'canonical SPKI required');
- const k=crypto.createPublicKey({key:bytes,format:'der',type:'spki'});
- assert(k.asymmetricKeyType==='ec'&&k.asymmetricKeyDetails?.namedCurve==='prime256v1','P-256 pin required');
- return k;
-}
-export function reviewedPolicy(workflowDigest,publicPin,{genesisApproved=false}={}){
- assert(DIGEST.test(workflowDigest),'independent approved workflow digest required');appPin(publicPin);
- return Object.freeze({repository:REPO,appId:APP,repositoryId:REPO_ID,ownerId:OWNER_ID,workflowPath:'.github/workflows/deploy-pages.yml',workflowDigest,publicPin,genesisApproved:genesisApproved===true,legacySha:LEGACY_SHA});
+export function appPin(pin,reviewedRegistry){return rejectOtherAppPin(pin,reviewedRegistry).key;}
+export function reviewedPolicy(workflowDigest,publicPin,{genesisApproved=false,additionalRegisteredPins=[]}={}){
+ assert(DIGEST.test(workflowDigest),'independent approved workflow digest required');
+ const reviewedRegistry=registry(additionalRegisteredPins);
+ const pinProof=rejectOtherAppPin(publicPin,reviewedRegistry);
+ return Object.freeze({repository:REPO,appId:APP,repositoryId:REPO_ID,ownerId:OWNER_ID,workflowPath:'.github/workflows/deploy-pages.yml',workflowDigest,publicPin,reviewedRegistry,publicPinSha256:pinProof.sha256,registryDigest:pinProof.registryDigest,genesisApproved:genesisApproved===true,legacySha:LEGACY_SHA});
 }
 export function normalProjection(tree,sourceSha){
  assert(SHA.test(sourceSha),'source SHA');
@@ -42,9 +39,9 @@ export function candidate(q,e,now){
  assert(validate(m,{rawBytes:payload(m).length}).ok&&sha256(payload(m))===q.descriptor_sha256,'independent descriptor mismatch');
  return m;
 }
-export function tuple(q,m,p){return {appId:APP,keyId:KEY,sourceSha:q.source_sha,runId:q.run_id,runAttempt:q.run_attempt,descriptorSha256:q.descriptor_sha256,buildNumber:m.buildNumber,artifactDigest:q.artifact_digest,workflowDigest:p.workflowDigest}}
+export function tuple(q,m,p){return {appId:APP,keyId:KEY,sourceSha:q.source_sha,runId:q.run_id,runAttempt:q.run_attempt,descriptorSha256:q.descriptor_sha256,buildNumber:m.buildNumber,artifactDigest:q.artifact_digest,workflowDigest:p.workflowDigest,registryDigest:p.registryDigest,publicPinSha256:p.publicPinSha256}}
 export async function qualify({dispatch,requestArtifactId,requestArtifactDigest,policy,adapter,now=Date.now}){
- request(dispatch);assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'request artifact provenance');
+ request(dispatch);const pinProof=rejectOtherAppPin(policy.publicPin,policy.reviewedRegistry);assert(pinProof.sha256===policy.publicPinSha256&&pinProof.registryDigest===policy.registryDigest,'reviewed policy pin/registry mismatch');assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'request artifact provenance');
  const e=await adapter.inspect({dispatch,requestArtifactId,requestArtifactDigest,policy});
  const manifest=candidate(dispatch,e,now());
  return {dispatch,requestArtifactId,requestArtifactDigest,manifest,proof:e.proof,tuple:tuple(dispatch,manifest,policy),qualifiedAt:now()};
@@ -53,7 +50,7 @@ export async function revalidateAndSign({prepared,policy,adapter,ledger,signCano
  assert(now()-prepared.qualifiedAt>=0&&now()-prepared.qualifiedAt<=10*60000,'prepared proof stale');
  const fresh=await qualify({dispatch:prepared.dispatch,requestArtifactId:prepared.requestArtifactId,requestArtifactDigest:prepared.requestArtifactDigest,policy,adapter,now});
  assert(canonical(fresh.manifest)===canonical(prepared.manifest)&&canonical(fresh.tuple)===canonical(prepared.tuple)&&canonical(fresh.proof)===canonical(prepared.proof),'proof changed before sign');
- const t=fresh.tuple,m=fresh.manifest,key=appPin(policy.publicPin),reserved=ledger.reserve(t);
+ const t=fresh.tuple,m=fresh.manifest,key=appPin(policy.publicPin,policy.reviewedRegistry),reserved=ledger.reserve(t);
  if(reserved.state==='signed'){assert(payload(reserved.manifest).equals(payload(m))&&reserved.manifest.signature?.keyId===KEY&&verify(reserved.manifest,{[KEY]:key}),'stored response mismatch');return reserved.manifest}
  const bytes=payload(m),sig=Buffer.from(signCanonical(bytes));
  assert(isDer(sig)&&crypto.verify('sha256',bytes,{key,dsaEncoding:'der'},sig),'wrong app signing key');
