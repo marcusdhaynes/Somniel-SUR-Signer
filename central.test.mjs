@@ -7,7 +7,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {deflateRawSync} from 'node:zlib';
 import {canonical,payload,sha256,verify,KEY_ID} from './protocol.mjs';
-import {crc32} from './archive.mjs';
+import {crc32,readTar,singleZipMember,readMetabolicPagesArchive,METABOLIC_PAGES_ARCHIVE_MAX} from './archive.mjs';
 import {createPullDiscovery} from './github-discovery.mjs';
 import {createGithubEvidenceAdapter} from './github-evidence-v2.mjs';
 import {approvedPolicy,qualifyDispatch,revalidatePrepared,signReceipt,parsePrepared,outputLine,APP,KEY,BLOB,JOBS,REPO} from './central-authority.mjs';
@@ -52,7 +52,7 @@ function candidate(){
  return {schemaVersion:2,appId:APP,channel:'stable',releaseId:'metabolic-'+tree+'-'+buildNumber,version:'1.0.0',buildNumber,createdAt:'2026-12-23T12:59:00Z',expiresAt:null,minNativeVersion:'1.0.0',minSurVersion:'0.1.0',bridge:{min:1,max:1},entrypoint:'index.html',blobBaseUrl:BLOB,files,totalSizeBytes:files.reduce((a,f)=>a+f.sizeBytes,0),rollout:{percent:100},health:{timeoutMs:8000,requiredChecks:['booted','first-render']}};
 }
 const request={request_id:'12345678-1234-4123-8123-123456789abc',repository:REPO,app_id:APP,source_sha:source,run_id:runId,run_attempt:attempt,artifact_id:'12345',artifact_digest:'sha256:'+sha256(archive),created_at:candidate().createdAt,descriptor_sha256:sha256(payload(candidate()))};
-function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,alter,mutateRequest=false}={}){
+function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,largeHistory=false,alter,mutateRequest=false}={}){
  const normal=new Map(raw);
  let legacyStable=null;
  if(legacyFeed){
@@ -68,6 +68,21 @@ function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,alter,mutate
    m.signature={algorithm:'ecdsa-p256-sha256',keyId:KEY,value:crypto.sign('sha256',payload(m),{key:signer,dsaEncoding:'der'}).toString('base64')};
    v2Stable=Buffer.from(JSON.stringify(m));normal.set('sur-v2/stable.json',v2Stable);normal.set('sur-v2/releases/'+m.releaseId+'.json',v2Stable);
    for(const f of m.files)normal.set('sur-v2/objects/'+f.sha256,raw.get(f.path));
+ }
+ if(largeHistory){
+   assert.ok(v2Feed,'large fixture requires current signed history');
+   // Two prior signed releases retain six distinct 24MiB rollback objects. Each
+   // manifest and per-file limit remains unchanged; aggregate Pages history >128MiB.
+   for(let release=0;release<2;release++){
+     const files=[];
+     for(let part=0;part<3;part++){
+       const b=Buffer.alloc(24*1024*1024,1+release*3+part),digest=sha256(b),file=part===0?'index.html':'chunk-'+part+'.bin';
+       normal.set('sur-v2/objects/'+digest,b);files.push({path:file,kind:'interface',sha256:digest,sizeBytes:b.length});
+     }
+     const m={...candidate(),releaseId:'metabolic-v2-history-'+release,buildNumber:1_000_039+release,files,totalSizeBytes:files.reduce((n,f)=>n+f.sizeBytes,0)};
+     m.signature={algorithm:'ecdsa-p256-sha256',keyId:KEY,value:crypto.sign('sha256',payload(m),{key:key.privateKey,dsaEncoding:'der'}).toString('base64')};
+     normal.set('sur-v2/releases/'+m.releaseId+'.json',Buffer.from(JSON.stringify(m)));
+   }
  }
  const realPages=legacyFeed||v2Feed?zipOf(tarOf([...normal]),'artifact.tar',true):normalZip;
  const descriptor=mutateRequest?{...request,run_attempt:'2'}:request;
@@ -116,7 +131,7 @@ function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,alter,mutate
    }
    throw Error('unexpected external destination '+url);
  };
- return {state,requests,discover:createPullDiscovery({fetchImpl,now:()=>now}),adapter:createGithubEvidenceAdapter({fetchImpl,publicPin:pin,legacyPin:oldPin,genesisApproved:true})};
+ return {state,requests,pagesArchive:realPages,discover:createPullDiscovery({fetchImpl,now:()=>now}),adapter:createGithubEvidenceAdapter({fetchImpl,publicPin:pin,legacyPin:oldPin,genesisApproved:true})};
 }
 function fixtureGit(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'sur-central-git-fixture-'));fs.chmodSync(temp,0o700);
@@ -212,4 +227,37 @@ test('actual Actions output field names allow bounded typed values and reject un
  const h='a'.repeat(64),id='12345678-1234-4123-8123-123456789abc';
  for(const [k,v] of [['found','true'],['prepared_b64','e30='],['prepared_sha256',h],['manifest_sha256',h],['request_id',id]])assert.equal(outputLine(k,v),k+'='+v+'\n');
  for(const [k,v] of [['secret','anything'],['prepared_b64','e30=\nfound=true'],['prepared_sha256','not a digest'],['manifest_sha256','A'.repeat(64)],['request_id','123'],['found','yes']])assert.throws(()=>outputLine(k,v));
+});
+
+
+test('large MeTABolic Pages rollback history qualifies only through independently selected Pages path; original qualified bounds unchanged',async()=>{
+ const f=runFixture({v2Feed:true,largeHistory:true});
+ assert.throws(()=>singleZipMember(f.pagesArchive,'artifact.tar'),/ZIP unsupported/);
+ const q=await qualifyDispatch({...await f.discover(policy),policy,evidenceAdapter:f.adapter,now:()=>now});
+ assert.deepEqual(payload(q.prepared.manifest),payload(candidate()));
+ const live=f.requests.filter(u=>u.startsWith('https://marcusdhaynes.github.io/MeTABolic/sur-v2/objects/'));
+ for(const [p] of f.state.normal)if(p.startsWith('sur-v2/objects/'))assert.ok(live.some(u=>new URL(u).pathname==='/MeTABolic/'+p),'every historical object live verified');
+ // Larger metadata bound is not caller-controlled: the qualified archive still cannot exceed 136MiB.
+ const bad=runFixture({alter:s=>{s.qa.size_in_bytes=METABOLIC_PAGES_ARCHIVE_MAX}});
+ await assert.rejects(()=>qualifyDispatch({...await bad.discover(policy),policy,evidenceAdapter:bad.adapter,now:()=>now}),/artifact metadata invalid/);
+});
+test('Pages-only reader preserves per-entry, path, duplicate, regular-member, flags, member-name, CRC and aggregate rejection',()=>{
+ const small=zipOf(tarOf([['index.html',Buffer.from('fixture')]]),'artifact.tar',true);
+ assert.equal(readMetabolicPagesArchive(small).get('index.html').toString(),'fixture');
+ assert.throws(()=>readMetabolicPagesArchive(zipOf(tarOf([['index.html',Buffer.from('x')]]),'metabolic-web.tar',true)),/ZIP member name/);
+ for(const list of [[['../escape',Buffer.from('x')]], [['index.html',Buffer.from('x'),50]], [['same',Buffer.from('x')],['SAME',Buffer.from('y')]]]){
+   assert.throws(()=>readMetabolicPagesArchive(zipOf(tarOf(list),'artifact.tar',true)),/TAR unsafe path|TAR non-regular member|TAR duplicate/);
+ }
+ const unsupported=Buffer.from(small),central=unsupported.readUInt32LE(unsupported.length-22+16);unsupported.writeUInt16LE(9,6);unsupported.writeUInt16LE(9,central+8);
+ assert.throws(()=>readMetabolicPagesArchive(unsupported),/ZIP unsupported/);
+ const tooLarge=Buffer.from(small);tooLarge.writeUInt32LE(METABOLIC_PAGES_ARCHIVE_MAX+1,central+24);
+ assert.throws(()=>readMetabolicPagesArchive(tooLarge),/ZIP unsupported/);
+ const wrongCRC=Buffer.from(small);wrongCRC.writeUInt32LE((wrongCRC.readUInt32LE(central+16)^1)>>>0,central+16);
+ assert.throws(()=>readMetabolicPagesArchive(wrongCRC),/ZIP descriptor|ZIP integrity/);
+ const overFile=zipOf(tarOf([['large.bin',Buffer.alloc(25*1024*1024+1)]]),'artifact.tar',true);
+ assert.throws(()=>readMetabolicPagesArchive(overFile),/TAR per-file limit/);
+ const block=Buffer.alloc(25*1024*1024),entries=Array.from({length:10},(_,i)=>['big-'+i+'.bin',block]);entries.push(['extra.bin',Buffer.alloc(7*1024*1024)]);
+ const overTar=tarOf(entries);
+ assert.throws(()=>readTar(overTar),/TAR size/);
+ assert.throws(()=>readMetabolicPagesArchive(zipOf(overTar,'artifact.tar',true)),/TAR aggregate limit/);
 });
