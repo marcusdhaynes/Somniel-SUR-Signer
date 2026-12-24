@@ -126,7 +126,7 @@ export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
   assert(r.status===200,'missing live path '+path);assert((await boundedBytes(r,Math.min(expected.length+1,MAX_FILE))).equals(expected),'live bytes differ '+path);
  }
  return {async inspect({dispatch:q,requestArtifactId,requestArtifactDigest,policy:p}){
-  request(q);assert(p.repository===REPO&&p.appId===APP&&p.repositoryId===REPO_ID&&p.ownerId===OWNER_ID&&p.workflowPath==='.github/workflows/deploy-pages.yml'&&DIGEST.test(p.workflowDigest)&&ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'PHEME-specific policy required');appPin(p.publicPin);
+  request(q);assert(p.repository===REPO&&p.appId===APP&&p.repositoryId===REPO_ID&&p.ownerId===OWNER_ID&&p.workflowPath==='.github/workflows/deploy-pages.yml'&&DIGEST.test(p.workflowDigest)&&ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'PHEME-specific policy required');appPin(p.publicPin,p.reviewedRegistry);
   const identity=await json('');assert(String(identity.id)===REPO_ID&&String(identity.owner?.id)===OWNER_ID&&identity.full_name===REPO&&identity.private===false,'repo identity');
   assert(await branch('main')===q.source_sha,'main moved');const wf=await file(p.workflowPath,q.source_sha);assert('sha256:'+sha256(wf)===p.workflowDigest,'unapproved workflow');
   const {run,job}=await runCheck(q);const d=await json('/pages/deployments/'+q.source_sha);assert(d.status==='succeed','Pages not successful');
