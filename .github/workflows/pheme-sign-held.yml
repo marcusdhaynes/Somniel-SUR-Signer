@@ -1,0 +1,94 @@
+name: PHEME isolated signer pull (HELD draft - never executes)
+# Manual-only draft. Literal false job gates AND hard source gates remain.
+# Do not add schedule or change gates before separately approved PHEME custody,
+# protected state/genesis, exact workflow pin and public registry review.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: somniel-central-signer-state-pheme
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    environment: sur-read-pheme
+    timeout-minutes: 12
+    outputs:
+      found: ${{ steps.qualify.outputs.found }}
+      prepared_b64: ${{ steps.qualify.outputs.prepared_b64 }}
+      prepared_sha256: ${{ steps.qualify.outputs.prepared_sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {fetch-depth: 1, persist-credentials: false}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - name: Future PHEME-only read app installation token
+        id: reader
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        with:
+          app-id: ${{ vars.SUR_PHEME_READ_APP_ID }}
+          private-key: ${{ secrets.SUR_PHEME_READ_APP_PRIVATE_KEY }}
+          owner: marcusdhaynes
+          repositories: Pheme
+          permission-actions: read
+          permission-contents: read
+          permission-pages: read
+      - name: Find and qualify exact immutable PHEME request
+        id: qualify
+        env:
+          SUR_PHEME_ENABLED: ${{ vars.SUR_PHEME_ENABLED }}
+          SUR_PHEME_APPROVED_WORKFLOW_SHA256: ${{ vars.SUR_PHEME_APPROVED_WORKFLOW_SHA256 }}
+          SUR_PHEME_PUBLIC_SPKI_B64: ${{ vars.SUR_PHEME_PUBLIC_SPKI_B64 }}
+          SUR_PHEME_OTHER_PINS_JSON: ${{ vars.SUR_PHEME_OTHER_PINS_JSON }}
+          SUR_PHEME_PUBLIC_REGISTRY_SHA256: ${{ vars.SUR_PHEME_PUBLIC_REGISTRY_SHA256 }}
+          SUR_PHEME_GENESIS_APPROVED: ${{ vars.SUR_PHEME_GENESIS_APPROVED }}
+          SUR_PHEME_READ_TOKEN: ${{ steps.reader.outputs.token }}
+        run: node pheme-central-cli-held.mjs qualify
+  sign-pheme:
+    if: ${{ false }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # future central PHEME state/results only, rulesets deny code/main/other state
+    environment: sur-sign-pheme
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {fetch-depth: 1, persist-credentials: true}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - name: Future PHEME-only read app installation token
+        id: reader
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        with:
+          app-id: ${{ vars.SUR_PHEME_READ_APP_ID }}
+          private-key: ${{ secrets.SUR_PHEME_READ_APP_PRIVATE_KEY }}
+          owner: marcusdhaynes
+          repositories: Pheme
+          permission-actions: read
+          permission-contents: read
+          permission-pages: read
+      - name: Recheck exact source, immutable artifacts, actual live bytes and history
+        env:
+          SUR_PHEME_ENABLED: ${{ vars.SUR_PHEME_ENABLED }}
+          SUR_PHEME_APPROVED_WORKFLOW_SHA256: ${{ vars.SUR_PHEME_APPROVED_WORKFLOW_SHA256 }}
+          SUR_PHEME_PUBLIC_SPKI_B64: ${{ vars.SUR_PHEME_PUBLIC_SPKI_B64 }}
+          SUR_PHEME_OTHER_PINS_JSON: ${{ vars.SUR_PHEME_OTHER_PINS_JSON }}
+          SUR_PHEME_PUBLIC_REGISTRY_SHA256: ${{ vars.SUR_PHEME_PUBLIC_REGISTRY_SHA256 }}
+          SUR_PHEME_GENESIS_APPROVED: ${{ vars.SUR_PHEME_GENESIS_APPROVED }}
+          SUR_PHEME_READ_TOKEN: ${{ steps.reader.outputs.token }}
+          PREPARED_B64: ${{ needs.qualify.outputs.prepared_b64 }}
+          PREPARED_SHA256: ${{ needs.qualify.outputs.prepared_sha256 }}
+        run: node pheme-central-cli-held.mjs revalidate
+      - name: Future isolated exact PHEME signing and durable commit
+        env:
+          SUR_PHEME_ENABLED: ${{ vars.SUR_PHEME_ENABLED }}
+          SUR_PHEME_APPROVED_WORKFLOW_SHA256: ${{ vars.SUR_PHEME_APPROVED_WORKFLOW_SHA256 }}
+          SUR_PHEME_PUBLIC_SPKI_B64: ${{ vars.SUR_PHEME_PUBLIC_SPKI_B64 }}
+          SUR_PHEME_OTHER_PINS_JSON: ${{ vars.SUR_PHEME_OTHER_PINS_JSON }}
+          SUR_PHEME_PUBLIC_REGISTRY_SHA256: ${{ vars.SUR_PHEME_PUBLIC_REGISTRY_SHA256 }}
+          SUR_PHEME_GENESIS_APPROVED: ${{ vars.SUR_PHEME_GENESIS_APPROVED }}
+          SUR_PHEME_PRIVATE_KEY_B64: ${{ secrets.SUR_PHEME_PRIVATE_KEY_B64 }}
+        run: node pheme-central-cli-held.mjs sign
