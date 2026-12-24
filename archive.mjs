@@ -1,6 +1,10 @@
 import {inflateRawSync} from 'node:zlib';
 import {sha256} from './protocol.mjs';
 const MAX=128*1024*1024, ENTRY_MAX=25*1024*1024, ARCHIVE_MAX=MAX+8*1024*1024;
+// MeTABolic ordinary Pages includes its independently verified immutable rollback overlay.
+// Only the fixed Pages evidence reader uses this separately bounded aggregate.
+const METABOLIC_PAGES_MAX=256*1024*1024;
+export const METABOLIC_PAGES_ARCHIVE_MAX=METABOLIC_PAGES_MAX+8*1024*1024;
 const utf8=new TextDecoder('utf-8',{fatal:true});
 export function assert(ok,msg){if(!ok)throw Error(msg)}
 function bounds(b,start,n){assert(Number.isSafeInteger(start)&&Number.isSafeInteger(n)&&start>=0&&n>=0&&start+n<=b.length,'archive bounds')}
@@ -12,8 +16,8 @@ function crc32(bytes){let crc=0xffffffff;for(const value of bytes)crc=(crc>>>8)^
 export {crc32};
 // Intentionally conservative classic ZIP reader: one expected file, no zip64,
 // encryption, multi-volume, symlink, unexpected extra records or filesystem extraction.
-export function singleZipMember(b,expected){
- assert(Buffer.isBuffer(b)&&b.length<=ARCHIVE_MAX&&b.length>=22,'ZIP size');
+function singleZipMemberBounded(b,expected,archiveMax){
+ assert(Buffer.isBuffer(b)&&b.length<=archiveMax&&b.length>=22,'ZIP size');
  const e=b.length-22;
  assert(b32(b,e)===0x06054b50&&b16(b,e+4)===0&&b16(b,e+6)===0&&b16(b,e+8)===1&&b16(b,e+10)===1&&b16(b,e+20)===0,'ZIP EOCD');
  const c=b32(b,e+16), len=b32(b,e+12);assert(c+len===e,'ZIP central length');
@@ -21,7 +25,7 @@ export function singleZipMember(b,expected){
  const flags=b16(b,c+8), method=b16(b,c+10), crc=b32(b,c+16), packed=b32(b,c+20), size=b32(b,c+24);
  const names=b16(b,c+28), extra=b16(b,c+30), comment=b16(b,c+32), disk=b16(b,c+34), off=b32(b,c+42);
  assert(off===0&&disk===0&&c+46+names+extra+comment===e,'ZIP single member');
- assert((flags&~0x808)===0&&(method===0||method===8)&&size<=ARCHIVE_MAX&&packed<=ARCHIVE_MAX,'ZIP unsupported');
+ assert((flags&~0x808)===0&&(method===0||method===8)&&size<=archiveMax&&packed<=archiveMax,'ZIP unsupported');
  assert(str(b,c+46,names)===expected,'ZIP member name');
  assert(b32(b,0)===0x04034b50&&b16(b,6)===flags&&b16(b,8)===method,'ZIP local record');
  const nl=b16(b,26), xl=b16(b,28);assert(str(b,30,nl)===expected,'ZIP local name');
@@ -34,18 +38,19 @@ export function singleZipMember(b,expected){
    assert(end===c&&b32(b,14)===crc&&b32(b,18)===packed&&b32(b,22)===size,'ZIP local size');
  }
  const data=b.subarray(start,start+packed);
- const out=method===0?data:inflateRawSync(data,{maxOutputLength:ARCHIVE_MAX});
+ const out=method===0?data:inflateRawSync(data,{maxOutputLength:archiveMax});
  assert(out.length===size&&crc32(out)===crc,'ZIP integrity');
  return out;
 }
+export function singleZipMember(b,expected){return singleZipMemberBounded(b,expected,ARCHIVE_MAX)}
 function textField(h,p,n){const f=h.subarray(p,p+n),zero=f.indexOf(0);return utf8.decode(zero<0?f:f.subarray(0,zero))}
 function oct(h,p,n){const s=textField(h,p,n).trim();assert(/^[0-7]+$/.test(s),'TAR non-octal field');const v=parseInt(s,8);assert(Number.isSafeInteger(v),'TAR numeric range');return v}
 function safePath(s){
  assert(typeof s==='string'&&s.length<=512&&!s.startsWith('/')&&!s.includes('\\')&&!/[\x00-\x1f\x7f]/.test(s)&&!s.split('/').some(v=>!v||v.startsWith('.')),'TAR unsafe path');
  return s;
 }
-export function readTar(tar){
- assert(Buffer.isBuffer(tar)&&tar.length<=ARCHIVE_MAX&&tar.length%512===0,'TAR size');
+function readTarBounded(tar,aggregateMax,archiveMax){
+ assert(Buffer.isBuffer(tar)&&tar.length<=archiveMax&&tar.length%512===0,'TAR size');
  let offset=0, total=0, ended=false;const seen=new Set(), files=new Map();
  while(offset+512<=tar.length){
    const h=tar.subarray(offset,offset+512);offset+=512;
@@ -66,7 +71,7 @@ export function readTar(tar){
    safePath(name);const folded=name.toLowerCase();
    assert(!seen.has(folded)&&seen.size<8192,'TAR duplicate/member limit');seen.add(folded);
    if(type===53)continue;
-   assert(total+size<=MAX&&files.size<4096,'TAR aggregate limit');total+=size;
+   assert(total+size<=aggregateMax&&files.size<4096,'TAR aggregate limit');total+=size;
    bounds(tar,offset,size);files.set(name,tar.subarray(offset,offset+size));
    offset+=Math.ceil(size/512)*512;assert(offset<=tar.length,'TAR truncated');
  }
@@ -76,6 +81,11 @@ export function readTar(tar){
    let parent=name;while(parent.includes('/')){parent=parent.slice(0,parent.lastIndexOf('/'));assert(!foldedFiles.has(parent),'TAR conflicting parent file')}
  }
  return files;
+}
+export function readTar(tar){return readTarBounded(tar,MAX,ARCHIVE_MAX)}
+// Fixed member name; no caller-supplied limit or alternate member escapes the normal parser limits.
+export function readMetabolicPagesArchive(archive){
+ return readTarBounded(singleZipMemberBounded(archive,'artifact.tar',METABOLIC_PAGES_ARCHIVE_MAX),METABOLIC_PAGES_MAX,METABOLIC_PAGES_ARCHIVE_MAX);
 }
 export function metabolicManifestFiles(archive,sourceSha){
  const raw=readTar(singleZipMember(archive,'metabolic-web.tar'));
