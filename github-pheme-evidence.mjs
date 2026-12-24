@@ -23,7 +23,7 @@ export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
  }
  async function json(resource,opts){const r=await api(resource,opts);return r===null?null:readJson(r,MAX_JSON)}
  async function file(path,sha,{optional=false}={}){
-  assert(safePath(path)&&SHA.test(sha),'invalid content request');
+  assert((safePath(path)||path==='.github/workflows/deploy-pages.yml')&&SHA.test(sha),'invalid content request');
   const x=await json('/contents/'+path+'?ref='+sha,{accept404:optional});return x===null?null:content(x);
  }
  async function dir(path,sha,{optional=false}={}){
@@ -44,8 +44,9 @@ export function createPhemeEvidenceAdapter({fetchImpl=fetch,readToken=null}={}){
   assert(Array.isArray(j.jobs)&&j.total_count===j.jobs.length&&j.jobs.length<=100,'jobs ambiguous');
   const jobs=j.jobs.filter(v=>v.name==='Test and deploy PHEME');assert(jobs.length===1,'publisher job missing/ambiguous');const p=jobs[0];
   assert(p.status==='in_progress'&&String(p.run_id)===q.run_id&&p.head_sha===q.source_sha&&Array.isArray(p.steps),'publisher not waiting');
-  for(const name of ['Check out PHEME','Confirm exact event checkout','Validate JavaScript','Stage static app','Check that this edition is still current','Publish live edition','Confirm exact normal public bytes','Upload qualified PHEME static source','Publish immutable SUR signing request'])step(p,name);
-  step(p,'Read immutable signed result from protected central pull authority','in_progress');
+  const ordered=['Check out PHEME','Confirm exact event checkout','Validate JavaScript','Stage static app','Upload PHEME site','Check that this edition is still current','Publish live edition','Confirm exact normal public bytes','Upload qualified PHEME static source','Publish immutable SUR signing request','Read immutable signed result from protected central pull authority'];
+  let last=-1;
+  for(const [i,name] of ordered.entries()){const s=step(p,name,i===ordered.length-1?'in_progress':'completed');const pos=p.steps.indexOf(s);assert(pos>last,'workflow step order mismatch');last=pos}
   return {run:b,job:p};
  }
  async function archive(meta){
