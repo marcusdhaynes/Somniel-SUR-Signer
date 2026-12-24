@@ -5,19 +5,20 @@ import {spawnSync} from 'node:child_process';
 import {canonical,payload,sha256,verify,validate} from './protocol.mjs';
 import {strictJson} from './strict-json.mjs';
 import {assert} from './archive.mjs';
+import {rejectOtherAppPin} from './pheme-pin-registry.mjs';
 const BRANCH='refs/heads/sur-signer-state-pheme';
 const REPO='marcusdhaynes/Somniel-SUR-Signer';
 const APP='pheme', KEY_ID='pheme-sur-2026-1';
 const SHA=/^[0-9a-f]{40}$/, HASH=/^[0-9a-f]{64}$/, ID=/^[1-9][0-9]{0,19}$/;
 const resultName=t=>'results/'+APP+'/'+t.sourceSha+'-'+t.runId+'-'+t.runAttempt+'-'+t.descriptorSha256+'.json';
 function validateTuple(t){
- assert(t?.appId===APP&&t.keyId===KEY_ID&&SHA.test(t.sourceSha)&&ID.test(t.runId)&&ID.test(t.runAttempt)&&HASH.test(t.descriptorSha256)&&Number.isSafeInteger(t.buildNumber)&&t.buildNumber>0&&/^sha256:[0-9a-f]{64}$/.test(t.artifactDigest)&&/^sha256:[0-9a-f]{64}$/.test(t.workflowDigest),'invalid release tuple');
+ assert(t?.appId===APP&&t.keyId===KEY_ID&&SHA.test(t.sourceSha)&&ID.test(t.runId)&&ID.test(t.runAttempt)&&HASH.test(t.descriptorSha256)&&Number.isSafeInteger(t.buildNumber)&&t.buildNumber>0&&/^sha256:[0-9a-f]{64}$/.test(t.artifactDigest)&&/^sha256:[0-9a-f]{64}$/.test(t.workflowDigest)&&HASH.test(t.registryDigest)&&HASH.test(t.publicPinSha256),'invalid release tuple');
  return t;
 }
 function same(a,b){return canonical(a)===canonical(b)}
 export class PhemeGitLedger {
  constructor({directory,fixtureOnly=true,productionEnabled=false,publicPin}){
-   this.directory=directory;this.publicPin=publicPin;
+   this.directory=directory;this.publicPin=publicPin;this.pinSha256=rejectOtherAppPin(publicPin).sha256;
    assert(typeof directory==='string'&&path.isAbsolute(directory),'absolute checkout required');
    const remote=this.git(['remote','get-url','origin']).trim();
    assert(fixtureOnly===true&&productionEnabled===false&&path.isAbsolute(remote),'PHEME ledger held: local isolated fixture only');
@@ -106,7 +107,7 @@ export class PhemeGitLedger {
    });
  }
  verifyResult(tuple,manifest){
-   assert(manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
+   assert(tuple.publicPinSha256===this.pinSha256&&manifest?.appId===APP&&manifest.channel==='stable'&&manifest.buildNumber===tuple.buildNumber&&manifest.signature?.keyId===KEY_ID&&sha256(payload(manifest))===tuple.descriptorSha256&&verify(manifest,{[KEY_ID]:this.publicPin})&&validate(manifest,{rawBytes:Buffer.byteLength(canonical(manifest))}).ok,'signed result invalid');
  }
  complete(tuple,manifest){
    validateTuple(tuple);this.verifyResult(tuple,manifest);
