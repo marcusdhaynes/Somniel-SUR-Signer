@@ -41,6 +41,10 @@ export function recomputeAxiomFixture(q,e,p,now){
  assert(p?.fixtureOnly===true&&p.productionEnabled===false&&p.repository===REPO&&p.appId===APP&&p.keyId===KEY,'fixture-only Axiom policy required');
  assert(e.repo?.fullName===REPO&&e.repo.id===p.repositoryId&&e.repo.ownerId===p.ownerId&&e.main?.protected===true&&e.main.sha===q.source_sha,'protected Axiom source mismatch');
  assert(Buffer.isBuffer(e.workflowBytes)&&'sha256:'+sha256(e.workflowBytes)===p.workflowDigest,'workflow digest mismatch');
+ // An independently approved digest remains mandatory; marker checks only fail
+ // closed on the known current incomplete workflow and are not semantic review.
+ const workflowText=e.workflowBytes.toString('utf8');
+ for(const needed of [p.artifactName,p.artifactMember,'source-commit.txt',...p.requiredJobs.slice(2)])assert(workflowText.includes(needed),'qualified workflow capability missing: '+needed);
  const r=e.run;
  assert(r?.id===q.run_id&&r.attempt===q.run_attempt&&r.sourceSha===q.source_sha&&r.repositoryId===p.repositoryId&&r.headRepositoryId===p.repositoryId&&r.branch==='main'&&r.path===p.workflowPath&&['push','workflow_dispatch'].includes(r.event),'workflow run/attempt mismatch');
  assert(Number.isSafeInteger(r.runNumber)&&r.runNumber>0&&r.runNumber<2_000_000_000,'run number');
