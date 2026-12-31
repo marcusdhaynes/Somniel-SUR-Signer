@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import {canonical,payload,sha256,validate,verify,isDer} from './protocol.mjs';
-import {assert,metabolicManifestFiles} from './archive.mjs';
+import {assert} from './archive.mjs';
+import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+import {digestExactFile,extractMetabolicTar,readTarInventory,entryContains} from './metabolic-archive-stream.mjs';
 import {strictJson} from './strict-json.mjs';
 export const REPO='marcusdhaynes/MeTABolic',APP='metabolic',KEY='metabolic-sur-2026-1';
 export const BLOB='https://marcusdhaynes.github.io/MeTABolic/sur-v2/objects/';
@@ -16,14 +18,24 @@ export function approvedPolicy(workflowDigest){
  assert(DIGEST.test(workflowDigest),'independent approved workflow digest required');
  return Object.freeze({repository:REPO,appId:APP,repositoryId:'1485984160',ownerId:'16930129',workflowPath:'.github/workflows/release.yml',workflowDigest,environment:'github-pages',artifactName:'metabolic-qualified-web',requiredJobs:JOBS,blobBaseUrl:BLOB});
 }
-export function recompute(q,e,p,now){
+export async function recompute(q,e,p,now){
  assert(e.mainSha===q.sourceSha&&e.workflowBytes&&'sha256:'+sha256(e.workflowBytes)===p.workflowDigest,'unapproved source/workflow');
  assert(e.run?.runId===q.runId&&e.run?.runAttempt===q.runAttempt&&e.run.headSha===q.sourceSha&&['push','workflow_dispatch'].includes(e.run.event)&&JOBS.every(name=>e.jobs?.[name]==='success'),'run/gate evidence mismatch');
- assert(e.artifact?.id===q.artifactId&&e.artifact?.apiDigest===q.artifactDigest&&'sha256:'+sha256(e.artifact.bytes)===q.artifactDigest,'artifact evidence mismatch');
+ assert(e.artifact?.id===q.artifactId&&e.artifact?.apiDigest===q.artifactDigest&&typeof e.artifact.archiveFile==='string'&&'sha256:'+digestExactFile(e.artifact.archiveFile).sha256===q.artifactDigest,'artifact evidence mismatch');
  assert(e.deployment?.liveVerified===true&&e.deployment.liveSourceSha===q.sourceSha&&e.deployment.artifactDigest===q.artifactDigest,'live evidence mismatch');
  const created=Date.parse(q.createdAt),started=Date.parse(e.run.startedAt);
  assert(Number.isFinite(created)&&Number.isFinite(started)&&new Date(created).toISOString().replace('.000Z','Z')===q.createdAt&&created>=started&&created<=now+30_000&&now-created<=30*60_000,'creation stale/outside run');
- const files=metabolicManifestFiles(e.artifact.bytes,q.sourceSha),tree=sha256(Buffer.from(files.map(f=>f.path+':'+f.sha256).join('\n'))).slice(0,16),buildNumber=1_000_000+e.run.runNumber;
+ const work=await fs.mkdtemp(path.join(os.tmpdir(),'metabolic-authority-'));
+ let files;
+ try{
+  // Independently recompute from exact verified ZIP, not caller-supplied
+  // inventory or adapter's prior decompressed TAR file.
+  const inventory=readTarInventory(await extractMetabolicTar(e.artifact.archiveFile,path.join(work,'recheck.tar'),'metabolic-web.tar'));
+  assert(entryContains(inventory.get('index.html'),Buffer.from('name="metabolic-build" content="'+q.sourceSha+'"')),'source marker mismatch');
+  files=[...inventory].filter(([p])=>!['sw.js','service-worker.js','server.cjs'].includes(p)&&!p.endsWith('.map')).map(([path,d])=>({path,kind:'interface',sha256:d.sha256,sizeBytes:d.sizeBytes})).sort((a,b)=>a.path<b.path?-1:1);
+  assert(files.length>0&&files.length<=4096,'manifest file count');
+ }finally{await fs.rm(work,{recursive:true,force:true})}
+ const tree=sha256(Buffer.from(files.map(f=>f.path+':'+f.sha256).join('\n'))).slice(0,16),buildNumber=1_000_000+e.run.runNumber;
  assert(Number.isSafeInteger(buildNumber)&&buildNumber<=0x7fffffff&&Number.isSafeInteger(e.publishedFloor)&&buildNumber>e.publishedFloor,'stale build');
  const manifest={schemaVersion:2,appId:APP,channel:'stable',releaseId:'metabolic-'+tree+'-'+buildNumber,version:'1.0.0',buildNumber,createdAt:q.createdAt,expiresAt:null,minNativeVersion:'1.0.0',minSurVersion:'0.1.0',bridge:{min:1,max:1},entrypoint:'index.html',blobBaseUrl:BLOB,files,totalSizeBytes:files.reduce((a,f)=>a+f.sizeBytes,0),rollout:{percent:100},health:{timeoutMs:8000,requiredChecks:['booted','first-render']}};
  const bytes=payload(manifest);
@@ -35,9 +47,11 @@ function tuple(q,m,p){return {appId:APP,keyId:KEY,sourceSha:q.sourceSha,runId:q.
 export async function qualifyDispatch({dispatch,requestArtifactId,requestArtifactDigest,policy,evidenceAdapter,now=()=>Date.now()}){
  assert(ID.test(requestArtifactId)&&DIGEST.test(requestArtifactDigest),'immutable request artifact provenance missing');
  const q=validateDispatch(dispatch),e=await evidenceAdapter.inspect({policy,request:q,claims:{}});
- const manifest=recompute(q,e,policy,now()),proof=await evidenceAdapter.proof(e);
- const prepared={schemaVersion:1,dispatch,requestArtifactId,requestArtifactDigest,manifest,proof,tuple:tuple(q,manifest,policy),qualifiedAt:now()};
- return {prepared,preparedSha256:sha256(Buffer.from(canonical(prepared)))};
+ try{
+  const manifest=await recompute(q,e,policy,now()),proof=await evidenceAdapter.proof(e);
+  const prepared={schemaVersion:1,dispatch,requestArtifactId,requestArtifactDigest,manifest,proof,tuple:tuple(q,manifest,policy),qualifiedAt:now()};
+  return {prepared,preparedSha256:sha256(Buffer.from(canonical(prepared)))};
+ }finally{await evidenceAdapter.dispose?.(e)}
 }
 export function validatePrepared({prepared,preparedSha256,dispatch,policy,now=()=>Date.now()}){
  const q=validateDispatch(dispatch);
