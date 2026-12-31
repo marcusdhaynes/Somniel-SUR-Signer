@@ -73,13 +73,13 @@ function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,largeHistory
    assert.ok(v2Feed,'large fixture requires current signed history');
    // Two prior signed releases retain six distinct 24MiB rollback objects. Each
    // manifest and per-file limit remains unchanged; aggregate Pages history >128MiB.
-   for(let release=0;release<2;release++){
+   for(let release=0;release<4;release++){
      const files=[];
      for(let part=0;part<3;part++){
        const b=Buffer.alloc(24*1024*1024,1+release*3+part),digest=sha256(b),file=part===0?'index.html':'chunk-'+part+'.bin';
        normal.set('sur-v2/objects/'+digest,b);files.push({path:file,kind:'interface',sha256:digest,sizeBytes:b.length});
      }
-     const m={...candidate(),releaseId:'metabolic-v2-history-'+release,buildNumber:1_000_039+release,files,totalSizeBytes:files.reduce((n,f)=>n+f.sizeBytes,0)};
+     const m={...candidate(),releaseId:'metabolic-v2-history-'+release,buildNumber:1_000_035+release,files,totalSizeBytes:files.reduce((n,f)=>n+f.sizeBytes,0)};
      m.signature={algorithm:'ecdsa-p256-sha256',keyId:KEY,value:crypto.sign('sha256',payload(m),{key:key.privateKey,dsaEncoding:'der'}).toString('base64')};
      normal.set('sur-v2/releases/'+m.releaseId+'.json',Buffer.from(JSON.stringify(m)));
    }
@@ -232,6 +232,9 @@ test('actual Actions output field names allow bounded typed values and reject un
 
 test('large MeTABolic Pages rollback history qualifies only through independently selected Pages path; original qualified bounds unchanged',async()=>{
  const f=runFixture({v2Feed:true,largeHistory:true});
+ const declared=f.pagesArchive.readUInt32LE(f.pagesArchive.readUInt32LE(f.pagesArchive.length-22+16)+24);
+ assert(declared>264*1024*1024,'fixture must fail original 256MiB Pages/264MiB ZIP evidence policy');
+ assert(declared>277_957_228,'fixture must cover measured actual MeTABolic Pages history footprint');
  assert.throws(()=>singleZipMember(f.pagesArchive,'artifact.tar'),/ZIP unsupported/);
  const q=await qualifyDispatch({...await f.discover(policy),policy,evidenceAdapter:f.adapter,now:()=>now});
  assert.deepEqual(payload(q.prepared.manifest),payload(candidate()));
@@ -257,7 +260,7 @@ test('Pages-only reader preserves per-entry, path, duplicate, regular-member, fl
  assert.throws(()=>readMetabolicPagesArchive(wrongCRC),/ZIP descriptor|ZIP integrity/);
  const overFile=zipOf(tarOf([['large.bin',Buffer.alloc(25*1024*1024+1)]]),'artifact.tar',true);
  assert.throws(()=>readMetabolicPagesArchive(overFile),/TAR per-file limit/);
- const block=Buffer.alloc(25*1024*1024),entries=Array.from({length:10},(_,i)=>['big-'+i+'.bin',block]);entries.push(['extra.bin',Buffer.alloc(7*1024*1024)]);
+ const block=Buffer.alloc(25*1024*1024),entries=Array.from({length:15},(_,i)=>['big-'+i+'.bin',block]);entries.push(['extra.bin',Buffer.alloc(10*1024*1024)]);
  const overTar=tarOf(entries);
  assert.throws(()=>readTar(overTar),/TAR size/);
  assert.throws(()=>readMetabolicPagesArchive(zipOf(overTar,'artifact.tar',true)),/TAR aggregate limit/);
