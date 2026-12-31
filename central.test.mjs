@@ -120,7 +120,7 @@ function runFixture({legacyFeed=false,v2Feed=false,v2WrongKey=false,largeHistory
      if(route==='/git/ref/heads/sur-content-history')return legacyFeed?json({object:{type:'commit',sha:state.legacyHistory}}):json({},404);
      if(route==='/branches/sur-content-history')return json({protected:true,commit:{sha:state.legacyHistory}});
      if(route.startsWith('/contents/pending.json?ref='))return json({},404);
-     if(route==='/contents/feed/stable.json?ref='+state.v2History)return state.v2Stable?json(content(state.v2Stable)):json({},404);
+     if(route==='/contents/feed/stable.json?ref='+state.v2History)return state.v2Stable?json(state.v2ContentOverride||content(state.v2Stable)):json({},404);
      if(route==='/contents/feed/stable.json?ref='+state.legacyHistory)return json(content(state.legacyStable));
      throw Error('unexpected API route '+route);
    }
@@ -230,7 +230,7 @@ test('actual Actions output field names allow bounded typed values and reject un
 });
 
 
-test('large MeTABolic Pages rollback history qualifies only through independently selected Pages path; original qualified bounds unchanged',async()=>{
+test('large MeTABolic Pages rollback history qualifies through independently selected exact file-backed Pages and verified qualified artifact',async()=>{
  const f=runFixture({v2Feed:true,largeHistory:true});
  const declared=f.pagesArchive.readUInt32LE(f.pagesArchive.readUInt32LE(f.pagesArchive.length-22+16)+24);
  assert(declared>264*1024*1024,'fixture must fail original 256MiB Pages/264MiB ZIP evidence policy');
@@ -240,10 +240,10 @@ test('large MeTABolic Pages rollback history qualifies only through independentl
  assert.deepEqual(payload(q.prepared.manifest),payload(candidate()));
  const live=f.requests.filter(u=>u.startsWith('https://marcusdhaynes.github.io/MeTABolic/sur-v2/objects/'));
  for(const [p] of f.state.normal)if(p.startsWith('sur-v2/objects/'))assert.ok(live.some(u=>new URL(u).pathname==='/MeTABolic/'+p),'every historical object live verified');
- // Larger metadata bound is not caller-controlled: the qualified archive still cannot exceed 136MiB.
+ // Damaged API size is refused even without a policy archive byte cap.
  const bad=runFixture({alter:s=>{s.qa.size_in_bytes=METABOLIC_PAGES_ARCHIVE_MAX}});
  const badFound=await bad.discover(policy);
- await assert.rejects(()=>qualifyDispatch({...badFound,policy,evidenceAdapter:bad.adapter,now:()=>now}),/artifact metadata invalid/);
+ await assert.rejects(()=>qualifyDispatch({...badFound,policy,evidenceAdapter:bad.adapter,now:()=>now}),/artifact immutable API digest\/size mismatch/);
 });
 test('Pages-only reader preserves per-entry, path, duplicate, regular-member, flags, member-name, CRC and aggregate rejection',()=>{
  const small=zipOf(tarOf([['index.html',Buffer.from('fixture')]]),'artifact.tar',true);
@@ -264,4 +264,13 @@ test('Pages-only reader preserves per-entry, path, duplicate, regular-member, fl
  const overTar=tarOf(entries);
  assert.throws(()=>readTar(overTar),/TAR size/);
  assert.throws(()=>readMetabolicPagesArchive(zipOf(overTar,'artifact.tar',true)),/TAR aggregate limit/);
+});
+
+test('protected history metadata size and encoding are bounded before signed manifest parsing',async()=>{
+ const large=runFixture({v2Feed:true,alter:s=>{s.v2Stable=Buffer.alloc(256*1024+1)}});
+ await assert.rejects(async()=>qualifyDispatch({...await large.discover(policy),policy,evidenceAdapter:large.adapter,now:()=>now}),/content metadata/);
+ const malformed=runFixture({v2Feed:true,alter:s=>{s.v2ContentOverride={type:'file',encoding:'base64',size:3,content:'x%%%'}}});
+ await assert.rejects(async()=>qualifyDispatch({...await malformed.discover(policy),policy,evidenceAdapter:malformed.adapter,now:()=>now}),/content encoding/);
+ const wrapped=runFixture({v2Feed:true,alter:s=>{const b=s.v2Stable.toString('base64');s.v2ContentOverride={type:'file',encoding:'base64',size:s.v2Stable.length,content:b.match(/.{1,60}/g).join('\n')+'\n'}}});
+ assert(await qualifyDispatch({...await wrapped.discover(policy),policy,evidenceAdapter:wrapped.adapter,now:()=>now}));
 });
