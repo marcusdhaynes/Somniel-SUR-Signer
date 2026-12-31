@@ -3,7 +3,12 @@ import {sha256} from './protocol.mjs';
 const MAX=128*1024*1024, ENTRY_MAX=25*1024*1024, ARCHIVE_MAX=MAX+8*1024*1024;
 // MeTABolic ordinary Pages includes its independently verified immutable rollback overlay.
 // Only the fixed Pages evidence reader uses this separately bounded aggregate.
-const METABOLIC_PAGES_MAX=256*1024*1024;
+// Temporary MeTABolic-only evidence resource bound: the already-authenticated
+// immutable rollback overlay now totals >256MiB including ordinary web bytes.
+// Preserve all qualified-web, per-entry, ZIP/TAR, provenance, digest and
+// archive checks. A separate file-backed streaming migration will replace
+// this operational RAM bound with verified sizes and actual platform storage.
+const METABOLIC_PAGES_MAX=384*1024*1024;
 export const METABOLIC_PAGES_ARCHIVE_MAX=METABOLIC_PAGES_MAX+8*1024*1024;
 const utf8=new TextDecoder('utf-8',{fatal:true});
 export function assert(ok,msg){if(!ok)throw Error(msg)}
